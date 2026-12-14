@@ -5,64 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#0a0c10">
+  <meta name="theme-color" content="#07090f">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <link rel="icon" href="./icon.png">
   <title>FirmyMusic</title>
   <link rel="stylesheet" href="./karaoke.css">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <div class="app" id="app">
-    <div class="bg-glow bg-glow-a" id="glowA"></div>
-    <div class="bg-glow bg-glow-b" id="glowB"></div>
+    <div class="ambient ambient-a" id="glowA"></div>
+    <div class="ambient ambient-b" id="glowB"></div>
+    <div class="ambient ambient-c"></div>
+    <div class="noise"></div>
 
-    <header class="topbar">
+    <header class="topbar glass">
       <div class="brand">
-        <div class="brand-mark">♫</div>
-        <div>
+        <div class="brand-mark"><span class="brand-mark-inner">♫</span></div>
+        <div class="brand-text">
           <div class="brand-name">FirmyMusic</div>
           <div class="brand-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <button class="pill-btn" id="btnVk">Войти в VK</button>
+      <button class="pill-btn glass-btn" id="btnVk"><span class="btn-gloss"></span><span class="btn-label">Войти в VK</span></button>
     </header>
 
     <main class="main" id="main">
       <section class="screen active" id="screen-player">
-        <div class="now-card" id="nowCard">
+        <div class="now-card glass-card">
+          <div class="card-sheen"></div>
           <div class="now-cover-wrap">
+            <div class="cover-orbit orbit-a"></div>
+            <div class="cover-orbit orbit-b"></div>
             <div class="now-glow" id="nowGlow"></div>
             <div class="now-cover" id="nowCover"><div class="cover-fallback">♪</div></div>
           </div>
           <div class="now-meta">
+            <div class="now-kicker">СЕЙЧАС ИГРАЕТ</div>
             <div class="now-title" id="nowTitle">Ничего не играет</div>
             <div class="now-artist" id="nowArtist">Выбери трек или включи «Мою волну»</div>
           </div>
 
           <div class="progress-wrap">
-            <input type="range" id="seek" class="seek" min="0" max="1000" value="0">
+            <div class="seek-shell">
+              <input type="range" id="seek" class="seek" min="0" max="1000" value="0">
+            </div>
             <div class="time-row">
               <span id="timeCur">0:00</span>
+              <span class="time-dot">•</span>
               <span id="timeDur">0:00</span>
             </div>
           </div>
 
           <div class="controls">
-            <button class="ctl small" id="btnShuffle" title="Перемешать">⇄</button>
-            <button class="ctl" id="btnPrev" title="Назад">⏮</button>
-            <button class="ctl play" id="btnPlay" title="Плей/Пауза"><span id="playIcon">▶</span></button>
-            <button class="ctl" id="btnNext" title="Вперёд">⏭</button>
-            <button class="ctl small" id="btnRepeat" title="Повтор">↻</button>
+            <button class="ctl small glass-btn" id="btnShuffle" title="Перемешать"><span class="btn-gloss"></span><span class="ctl-ico">⇄</span></button>
+            <button class="ctl glass-btn" id="btnPrev" title="Назад"><span class="btn-gloss"></span><span class="ctl-ico">⏮</span></button>
+            <button class="ctl play" id="btnPlay" title="Плей/Пауза"><span class="play-ring"></span><span class="play-ring ring2"></span><span class="btn-gloss"></span><span id="playIcon" class="play-ico">▶</span></button>
+            <button class="ctl glass-btn" id="btnNext" title="Вперёд"><span class="btn-gloss"></span><span class="ctl-ico">⏭</span></button>
+            <button class="ctl small glass-btn" id="btnRepeat" title="Повтор"><span class="btn-gloss"></span><span class="ctl-ico">↻</span></button>
           </div>
 
           <div class="sub-controls">
-            <button class="chip" id="btnEq">Эквалайзер</button>
-            <button class="chip" id="btnSpeed">Скорость: <span id="speedLabel">1x</span></button>
-            <button class="chip" id="btnWave">Моя волна</button>
+            <button class="chip glass-btn" id="btnEq"><span class="btn-gloss"></span>Эквалайзер</button>
+            <button class="chip glass-btn" id="btnSpeed"><span class="btn-gloss"></span>Скорость: <span id="speedLabel">1x</span></button>
+            <button class="chip glass-btn" id="btnWave"><span class="btn-gloss"></span>Моя волна</button>
           </div>
 
-          <div class="lyrics-box" id="lyricsBox">
+          <div class="lyrics-box glass-inset">
             <div class="lyrics-head">
-              <span>Текст</span>
+              <span class="lyrics-title">Текст</span>
               <span class="lyrics-status" id="lyricsStatus">—</span>
             </div>
             <div class="lyrics-line" id="lyricsLine">Включи трек, чтобы увидеть текст</div>
@@ -73,16 +84,18 @@
 
       <section class="screen" id="screen-search">
         <div class="section-head">
-          <h2>Поиск VK</h2>
+          <div class="section-kicker">VK MUSIC</div>
+          <h2>Поиск</h2>
           <p>Музыка из твоего VK аккаунта</p>
         </div>
-        <div class="search-row">
+        <div class="search-row glass-card compact">
+          <div class="card-sheen"></div>
           <input id="searchInput" class="input" placeholder="Трек или артист" autocomplete="off">
-          <button class="pill-btn primary" id="btnSearch">Найти</button>
+          <button class="pill-btn primary" id="btnSearch"><span class="btn-gloss"></span>Найти</button>
         </div>
         <div class="quick-row">
-          <button class="chip" id="btnMyTracks">Мои треки</button>
-          <button class="chip" id="btnRecs">Рекомендации</button>
+          <button class="chip glass-btn" id="btnMyTracks"><span class="btn-gloss"></span>Мои треки</button>
+          <button class="chip glass-btn" id="btnRecs"><span class="btn-gloss"></span>Рекомендации</button>
         </div>
         <div class="list" id="searchList"></div>
       </section>
@@ -90,43 +103,48 @@
       <section class="screen" id="screen-playlists">
         <div class="section-head row">
           <div>
+            <div class="section-kicker">БИБЛИОТЕКА</div>
             <h2>Плейлисты</h2>
             <p id="plCount">0 плейлистов</p>
           </div>
-          <button class="pill-btn" id="btnNewPl">+ Новый</button>
+          <button class="pill-btn glass-btn" id="btnNewPl"><span class="btn-gloss"></span>+ Новый</button>
         </div>
         <div class="list" id="plList"></div>
         <div class="section-head row" style="margin-top:14px">
           <div>
+            <div class="section-kicker">ОЧЕРЕДЬ</div>
             <h2 id="queueTitle">Очередь</h2>
             <p id="queueMeta">Пусто</p>
           </div>
-          <button class="pill-btn" id="btnAddFile">+ Файл</button>
+          <button class="pill-btn glass-btn" id="btnAddFile"><span class="btn-gloss"></span>+ Файл</button>
         </div>
         <div class="list" id="queueList"></div>
       </section>
 
       <section class="screen" id="screen-settings">
         <div class="section-head">
+          <div class="section-kicker">НАСТРОЙКИ</div>
           <h2>Настройки</h2>
           <p>Плеер для iPhone 12 mini</p>
         </div>
-        <div class="card">
+        <div class="card glass-card">
+          <div class="card-sheen"></div>
           <div class="setting-row">
             <div><div class="set-title">VK аккаунт</div><div class="set-sub" id="vkStatusFull">Не подключён</div></div>
-            <button class="pill-btn" id="btnVk2">Войти</button>
+            <button class="pill-btn glass-btn" id="btnVk2"><span class="btn-gloss"></span>Войти</button>
           </div>
           <div class="setting-row">
             <div><div class="set-title">Токен VK (вручную)</div><div class="set-sub">Если авто-вход не сработал</div></div>
           </div>
           <textarea id="tokenInput" class="input textarea" placeholder="Вставь access_token"></textarea>
           <div class="row gap8" style="margin-top:8px">
-            <button class="pill-btn primary" id="btnSaveToken">Сохранить токен</button>
-            <button class="pill-btn danger" id="btnLogout">Выйти</button>
+            <button class="pill-btn primary" id="btnSaveToken"><span class="btn-gloss"></span>Сохранить токен</button>
+            <button class="pill-btn danger glass-btn" id="btnLogout"><span class="btn-gloss"></span>Выйти</button>
           </div>
         </div>
 
-        <div class="card">
+        <div class="card glass-card">
+          <div class="card-sheen"></div>
           <div class="setting-row">
             <div><div class="set-title">Скорость</div><div class="set-sub">Скорость воспроизведения</div></div>
             <select id="speedSelect" class="input select">
@@ -143,45 +161,52 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card glass-card">
+          <div class="card-sheen"></div>
           <div class="setting-row">
             <div><div class="set-title">Добавить по ссылке</div><div class="set-sub">Прямая ссылка на аудио</div></div>
           </div>
           <div class="row gap8">
             <input id="urlInput" class="input" placeholder="https://...">
-            <button class="pill-btn" id="btnAddUrl">Добавить</button>
+            <button class="pill-btn glass-btn" id="btnAddUrl"><span class="btn-gloss"></span>Добавить</button>
           </div>
         </div>
 
-        <div class="card muted-card">
+        <div class="card glass-card muted-card">
+          <div class="card-sheen"></div>
           <div class="set-title">FirmyMusic iOS</div>
-          <div class="set-sub">Мобильная версия плеера FirmyPower. ПК-версия не изменялась.</div>
+          <div class="set-sub">Мобильная версия плеера FirmyPower. Liquid Glass edition.</div>
         </div>
       </section>
     </main>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="player"><span class="tab-ico">▶</span><span>Плеер</span></button>
-      <button class="tab" data-tab="search"><span class="tab-ico">⌕</span><span>Поиск</span></button>
-      <button class="tab" data-tab="playlists"><span class="tab-ico">≡</span><span>Плейлисты</span></button>
-      <button class="tab" data-tab="settings"><span class="tab-ico">⚙</span><span>Настройки</span></button>
+    <nav class="tabs glass">
+      <div class="tab-indicator" id="tabIndicator"></div>
+      <button class="tab active" data-tab="player"><span class="tab-ico">▶</span><span class="tab-label">Плеер</span></button>
+      <button class="tab" data-tab="search"><span class="tab-ico">⌕</span><span class="tab-label">Поиск</span></button>
+      <button class="tab" data-tab="playlists"><span class="tab-ico">≡</span><span class="tab-label">Плейлисты</span></button>
+      <button class="tab" data-tab="settings"><span class="tab-ico">⚙</span><span class="tab-label">Настройки</span></button>
     </nav>
   </div>
 
   <!-- EQ Modal -->
   <div class="eq-backdrop" id="eqBackdrop" style="display:none">
-    <div class="eq-modal">
+    <div class="eq-modal glass-card">
+      <div class="card-sheen"></div>
       <div class="eq-head">
-        <div class="eq-title">Эквалайзер</div>
+        <div>
+          <div class="section-kicker">ЗВУК</div>
+          <div class="eq-title">Эквалайзер</div>
+        </div>
         <div class="eq-head-right">
           <button class="eq-switch on" id="eqToggle">Вкл</button>
-          <button class="eq-close" id="eqClose">×</button>
+          <button class="eq-close glass-btn" id="eqClose">×</button>
         </div>
       </div>
       <div class="eq-presets" id="eqPresets"></div>
       <div class="eq-graph" id="eqGraph"></div>
       <div class="eq-foot">
-        <button class="pill-btn" id="eqReset">Сбросить</button>
+        <button class="pill-btn glass-btn" id="eqReset"><span class="btn-gloss"></span>Сбросить</button>
         <span class="eq-preset-name" id="eqPresetName">Свой</span>
       </div>
     </div>

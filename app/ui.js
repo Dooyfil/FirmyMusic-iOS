@@ -11,10 +11,16 @@
 
   function showTab(name){
     activeTab=name;
-    screens.forEach(s=>{
-      $('screen-'+s).classList.toggle('active', s===name);
-      document.querySelector(`.tab[data-tab="${s}"]`).classList.toggle('active', s===name);
+    screens.forEach(sc=>{
+      const el=$('screen-'+sc);
+      const was=el.classList.contains('active');
+      el.classList.toggle('active', sc===name);
+      if(!was && sc===name){ el.style.animation='none'; void el.offsetHeight; el.style.animation=''; }
+      document.querySelector('.tab[data-tab="'+sc+'"]').classList.toggle('active', sc===name);
     });
+    const idx=screens.indexOf(name);
+    const ind=$('tabIndicator');
+    if(ind && idx>=0) ind.style.transform = 'translateX(calc(' + idx + ' * (100% + 6px)))';
     if(name==='playlists') renderPlaylists();
   }
   document.querySelectorAll('.tab[data-tab]').forEach(btn=>btn.addEventListener('click', ()=>showTab(btn.dataset.tab)));
@@ -59,7 +65,9 @@
   // ---- Now playing render ----
   function renderNowPlaying(st){
     const t = st.track;
-    $('nowTitle').textContent = t?.title || 'Ничего не играет';
+    const _newTitle = t?.title || 'Ничего не играет';
+    if($('nowTitle').textContent !== _newTitle){ const c=$('nowCover'); c.style.animation='none'; void c.offsetHeight; c.style.animation=''; }
+    $('nowTitle').textContent = _newTitle;
     $('nowArtist').textContent = t?.artist || 'Выбери трек или включи «Мою волну»';
     const cover = t?.cover || t?.artwork || null;
     const cov = $('nowCover');
@@ -73,6 +81,7 @@
       $('nowGlow').style.opacity = '.45';
     }
     $('playIcon').textContent = st.playing ? '⏸' : '▶';
+    $('btnPlay').classList.toggle('is-playing', !!st.playing);
     $('btnShuffle').classList.toggle('active', !!st.shuffle);
     $('btnRepeat').classList.toggle('active', st.repeat && st.repeat!=='off');
     $('btnRepeat').textContent = st.repeat==='one' ? '↻1' : '↻';
@@ -85,6 +94,8 @@
     $('timeDur').textContent = fmtTime(dur);
     const seek = $('seek');
     if(!seek._dragging) seek.value = dur>0 ? Math.round((cur/dur)*1000) : 0;
+    const pct = dur>0 ? (cur/dur)*100 : 0;
+    seek.style.setProperty('--seek-pct', pct + '%');
 
     // wave button state
     $('btnWave').classList.toggle('active', !!st.waveMode);
