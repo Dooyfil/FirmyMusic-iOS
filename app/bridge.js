@@ -1,0 +1,254 @@
+'use strict';
+// Mobile bridge: provides window.firmy API for the FirmyPower player on iOS/WebView.
+(function(){
+  const LS_SETTINGS='firmy_mobile_settings_v1';
+  const LS_PLAYLISTS='firmy_mobile_playlists_v1';
+  const VK_API='https://api.vk.com/method';
+  const VK_VER='5.131';
+  const defaultSettings={
+    vkAccessToken:'', vkUserId:'',
+    eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
+    musicSource:'vk', musicShuffle:false, musicRepeat:'off',
+  };
+  function loadJSON(key,fallback){ try{ const v=JSON.parse(localStorage.getItem(key)||''); return v ?? fallback; }catch{return fallback;} }
+  function saveJSON(key,val){ try{ localStorage.setItem(key, JSON.stringify(val)); }catch{} }
+  let settings = { ...defaultSettings, ...loadJSON(LS_SETTINGS, {}) };
+  function saveSettings(){ saveJSON(LS_SETTINGS, settings); emit('settings-changed', settings); }
+
+  const listeners = {};
+  function on(name, cb){ (listeners[name]||(listeners[name]=new Set())).add(cb); return ()=>listeners[name]?.delete(cb); }
+  function emit(name, payload){ (listeners[name]||[]).forEach(cb=>{ try{cb(payload);}catch{} }); }
+  // simple event wiring for onSettingsChanged
+  function onSettingsChanged(cb){ return on('settings-changed', cb); }
+  function onMusicPlayerCommand(cb){ return on('musicPlayer:command', cb); }
+
+  // ---- VK ----
+  function vkParams(params={}){
+    return new URLSearchParams({ access_token: settings.vkAccessToken||'', v: VK_VER, ...Object.fromEntries(Object.entries(params).map(([k,v])=>[k,String(v??'')])) }).toString();
+  }
+  async function vkRequest(method, params={}){
+    if(!settings.vkAccessToken) throw new Error('VK не подключён. Нажми «Войти в VK» и вставь токен.');
+    const r = await fetch(`${VK_API}/${method}?${vkParams(params)}`);
+    const data = await r.json();
+    if(data?.error){
+      const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
+      if(code===5) throw new Error('VK: токен недействителен. Войди заново.');
+      if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio.');
+      throw new Error(msg);
+    }
+    return data?.response;
+  }
+  function vkArtwork(album={}){ const t=album.thumb||album.photo||{}; return t.photo_300||t.photo_600||t.photo_270||t.photo_135||album.thumb_image||null; }
+  function normalizeVKTrack(item={}){
+    const ownerId=item.owner_id ?? item.ownerId ?? 0;
+    const id=item.id || item.audio_id || 0;
+    return {
+      id:`vk:${ownerId}_${id}`,
+      ownerId, audioId:id,
+      title:String(item.title||'Unknown').trim(),
+      artist:String(item.artist||'VK').trim(),
+      album:String(item.album?.title||item.album_title||'').trim(),
+      duration:Number(item.duration||0),
+      source:'vk',
+      src:item.url||'',
+      cover:vkArtwork(item.album||item),
+      lyricsId:item.lyrics_id||item.lyricsId||0,
+      originalSrc:item.url||'',
+      raw:item,
+    };
+  }
+  async function remoteMusicSearch(query, source='vk', limit=50, offset=0){
+    source=String(source||'vk');
+    if(source==='vk'){
+      const res = await vkRequest('audio.search', { q:String(query||''), count:Math.min(100,Number(limit)||50), offset:Number(offset)||0, auto_complete:1, sort:2 });
+      const items = (res?.items||res||[]).map(normalizeVKTrack).filter(t=>t.src||t.id);
+      return { ok:true, source:'vk', items, total:Number(res?.count||items.length) };
+    }
+    return { ok:true, source, items:[], total:0, note:'На мобильной версии доступен поиск VK.' };
+  }
+  async function remoteMusicRecommendations(limit=50, targetAudio=''){
+    try{
+      const params={ count:Math.min(100,Number(limit)||50) };
+      if(settings.vkUserId) params.user_id = settings.vkUserId;
+      if(targetAudio) params.target_audio = String(targetAudio).replace(/^vk:/,'');
+      const res = await vkRequest('audio.getRecommendations', params);
+      const items = (res?.items||res||[]).map(normalizeVKTrack).filter(t=>t.src||t.id);
+      return { ok:true, source:'vk', items };
+    }catch(e){
+      // fallback to popular/search
+      try{ return await remoteMusicSearch('топ', 'vk', limit, 0); }catch(e2){ return { ok:false, error:e.message, items:[] }; }
+    }
+  }
+  async function remoteMusicMyTracks(limit=100, offset=0){
+    const params={ count:Math.min(200,Number(limit)||100), offset:Number(offset)||0 };
+    if(settings.vkUserId) params.owner_id = settings.vkUserId;
+    const res = await vkRequest('audio.get', params);
+    const items=(res?.items||res||[]).map(normalizeVKTrack);
+    return { ok:true, source:'vk', items, total:Number(res?.count||items.length) };
+  }
+  async function remoteMusicPlaylists(){
+    const params={ count:100 }; if(settings.vkUserId) params.owner_id=settings.vkUserId;
+    const res = await vkRequest('audio.getPlaylists', params);
+    return { ok:true, items:(res?.items||[]).map(p=>({ id:p.id, ownerId:p.owner_id, title:p.title, count:p.count, cover:vkArtwork(p) })) };
+  }
+
+  // ---- VK auth (token paste + oauth link) ----
+  async function loginVK(){
+    // On iOS wrapper we'll intercept the redirect; in browser show instructions.
+    const authUrl = 'https://oauth.vk.com/authorize?client_id=2685278&display=mobile&redirect_uri=https://oauth.vk.com/blank.html&scope=audio,offline&response_type=token&v=5.131';
+    if(window.FirmyMobileNative && window.FirmyMobileNative.openVKAuth){
+      return await window.FirmyMobileNative.openVKAuth(authUrl);
+    }
+    // fallback: open and ask user to paste
+    window.open(authUrl, '_blank');
+    const token = prompt('Войди в VK в открывшемся окне, затем скопируй access_token из адресной строки (после access_token= до &) и вставь сюда:');
+    if(!token) return { ok:false, error:'Токен не введён' };
+    const userId = prompt('Вставь user_id (из адресной строки, после user_id=). Можно оставить пустым:') || '';
+    settings.vkAccessToken = token.trim();
+    settings.vkUserId = String(userId).trim();
+    saveSettings();
+    return { ok:true, token:settings.vkAccessToken, userId:settings.vkUserId };
+  }
+  function getVKStatus(){ return { connected:Boolean(settings.vkAccessToken), userId:settings.vkUserId||'' }; }
+  function setVKCredentials(token,userId){ settings.vkAccessToken=String(token||'').trim(); settings.vkUserId=String(userId||'').trim(); saveSettings(); return {ok:Boolean(settings.vkAccessToken)}; }
+
+  // ---- Playlists (localStorage) ----
+  function loadPlaylists(){
+    const list = loadJSON(LS_PLAYLISTS, null);
+    if(Array.isArray(list) && list.length) return list;
+    const seed=[{ id:'pl_default', name:'Мой плейлист', createdAt:Date.now(), updatedAt:Date.now(), tracks:[] }];
+    saveJSON(LS_PLAYLISTS, seed); return seed;
+  }
+  function savePlaylists(list){ saveJSON(LS_PLAYLISTS, list); return list; }
+  function uid(prefix='id'){ return prefix+'_'+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4); }
+  async function listPlaylists(){ return loadPlaylists(); }
+  async function createPlaylist(name){ const list=loadPlaylists(); const pl={id:uid('pl'),name:String(name||'Новый плейлист').trim()||'Новый плейлист',createdAt:Date.now(),updatedAt:Date.now(),tracks:[]}; list.push(pl); savePlaylists(list); return pl; }
+  async function renamePlaylist(id,name){ const list=loadPlaylists(); const pl=list.find(p=>p.id===id); if(pl){ pl.name=String(name||pl.name).trim()||pl.name; pl.updatedAt=Date.now(); savePlaylists(list);} return pl||null; }
+  async function deletePlaylist(id){ let list=loadPlaylists(); list=list.filter(p=>p.id!==id); if(!list.length) list=[{id:'pl_default',name:'Мой плейлист',createdAt:Date.now(),updatedAt:Date.now(),tracks:[]}]; savePlaylists(list); return {ok:true}; }
+  async function duplicatePlaylist(id){ const list=loadPlaylists(); const src=list.find(p=>p.id===id); if(!src) return null; const copy={...JSON.parse(JSON.stringify(src)), id:uid('pl'), name:src.name+' (копия)', createdAt:Date.now(), updatedAt:Date.now()}; list.push(copy); savePlaylists(list); return copy; }
+  async function addMusicTracks(playlistId, sources){
+    const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId) || list[0];
+    const srcs = Array.isArray(sources)?sources:[sources];
+    for(const s of srcs){
+      if(!s) continue;
+      if(typeof s === 'object' && (s.src || s.url || s.id)){
+        const t = s.id ? { ...s } : { id: uid('trk'), title:s.title||s.name||'Track', artist:s.artist||'', album:s.album||'', duration:Number(s.duration||0), src:s.src||s.url||'', cover:s.cover||null, source:s.source||'local', originalSrc:s.originalSrc||s.src||s.url||'' };
+        if(!t.src && t.originalSrc) t.src=t.originalSrc;
+        if(t.src) pl.tracks.push(t);
+      } else if(typeof s === 'string'){
+        pl.tracks.push({ id:uid('trk'), title:decodeURIComponent((s.split('/').pop()||'Track').replace(/\.[^.]+$/,'')), artist:'', album:'', duration:0, src:s, originalSrc:s, cover:null, source:/^https?:/i.test(s)?'url':'local' });
+      }
+    }
+    pl.updatedAt=Date.now(); savePlaylists(list); return pl;
+  }
+  async function removeMusicTrack(playlistId, trackId){ const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId); if(pl){ pl.tracks=pl.tracks.filter(t=>t.id!==trackId); pl.updatedAt=Date.now(); savePlaylists(list);} return pl; }
+  async function clearMusicPlaylist(playlistId){ const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId); if(pl){ pl.tracks=[]; pl.updatedAt=Date.now(); savePlaylists(list);} return pl; }
+  async function reorderMusicTrack(playlistId, trackId, toIndex){ const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId); if(!pl) return null; const from=pl.tracks.findIndex(t=>t.id===trackId); if(from<0) return pl; const [it]=pl.tracks.splice(from,1); pl.tracks.splice(Math.max(0,Math.min(pl.tracks.length,Number(toIndex)||0)),0,it); pl.updatedAt=Date.now(); savePlaylists(list); return pl; }
+  async function shuffleMusicPlaylist(playlistId){ const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId); if(!pl) return null; for(let i=pl.tracks.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [pl.tracks[i],pl.tracks[j]]=[pl.tracks[j],pl.tracks[i]]; } pl.updatedAt=Date.now(); savePlaylists(list); return pl; }
+
+  // ---- Files (web) ----
+  function pickFiles(accept,multiple=true){
+    return new Promise(resolve=>{
+      const inp=document.createElement('input'); inp.type='file'; inp.accept=accept||'audio/*'; inp.multiple=multiple;
+      inp.onchange=()=>{ const files=[...(inp.files||[])]; resolve(files); }; inp.click();
+    });
+  }
+  async function chooseMusicFiles(){
+    const files=await pickFiles('audio/*,.m3u,.m3u8', true);
+    return files.map(f=>{ const url=URL.createObjectURL(f); return { name:f.name, path:url, url, size:f.size, type:f.type, _blobUrl:url, title:f.name.replace(/\.[^.]+$/,'') }; });
+  }
+  async function chooseMusicFolder(){ return await chooseMusicFiles(); }
+  async function scanMusicFolder(){ return []; }
+  async function chooseMusicPlaylistFile(){ const files=await pickFiles('.m3u,.m3u8,.json', false); return files[0]||null; }
+  async function importMusicPlaylist(playlistId, filePath){
+    // for web filePath may be a File object or blob url; basic support
+    return { ok:false, error:'Импорт файла плейлиста на мобильной версии: выбери файл через \"Добавить\".' };
+  }
+  async function exportMusicPlaylist(playlistId, format='m3u8'){
+    const list=loadPlaylists(); const pl=list.find(p=>p.id===playlistId); if(!pl) return {ok:false};
+    const lines=['#EXTM3U', ...pl.tracks.map(t=>`#EXTINF:${Math.round(t.duration||0)},${t.artist||''} - ${t.title||''}\n${t.src||t.originalSrc||''}`)];
+    const blob=new Blob([lines.join('\n')],{type:'audio/x-mpegurl'});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(pl.name||'playlist')+'.m3u8'; a.click();
+    return {ok:true};
+  }
+
+  // ---- Sources / lyrics / misc ----
+  async function prepareMusicSource(source){ return String(source||''); }
+  async function getLyrics(media){
+    try{
+      const artist=encodeURIComponent(media?.artist||''); const title=encodeURIComponent(media?.title||'');
+      if(!artist && !title) return { ok:true, found:false };
+      // LRCLIB
+      const r=await fetch(`https://lrclib.net/api/search?artist_name=${artist}&track_name=${title}`);
+      if(r.ok){ const list=await r.json(); const best=(Array.isArray(list)?list:[]).find(x=>x.syncedLyrics||x.plainLyrics);
+        if(best){
+          const synced = best.syncedLyrics ? parseLrc(best.syncedLyrics) : null;
+          const plain = best.plainLyrics ? String(best.plainLyrics).split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : [];
+          return { ok:true, found:true, syncedLines:synced, plainLines:plain, source:'lrclib' };
+        }
+      }
+    }catch{}
+    return { ok:true, found:false, source:'none' };
+  }
+  function parseLrc(lrc){
+    const lines=[]; const re=/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)/;
+    for(const raw of String(lrc).split(/\r?\n/)){
+      const m=raw.match(re); if(!m) continue;
+      const t=(+m[1])*60+(+m[2])+(+(m[3]||0))/ (m[3]&&m[3].length===3?1000:100);
+      const text=m[4].trim(); if(text) lines.push({time:t,text});
+    }
+    lines.sort((a,b)=>a.time-b.time);
+    for(let i=0;i<lines.length;i++) lines[i].end = lines[i+1]?lines[i+1].time : lines[i].time+4;
+    return lines;
+  }
+  async function transcribeLyrics(){ return { ok:false, found:false, error:'Транскрибация доступна в ПК-версии.' }; }
+  async function getSettings(){ return { ...settings }; }
+  async function patchSettings(patch){ settings={...settings, ...(patch||{})}; saveSettings(); return {ok:true, settings:{...settings}}; }
+  async function updateMusicPlayerState(){ /* no-op on mobile */ }
+  async function mediaCommand(cmd, arg, sourceFilter){
+    const m = window.FirmyMusic;
+    if(!m) return {ok:false};
+    if(cmd==='play') m.playTrack(m.getState().track, m.getState().queue);
+    else if(cmd==='pause' || cmd==='playpause') m.toggle();
+    else if(cmd==='next') m.next();
+    else if(cmd==='previous'||cmd==='prev') m.previous();
+    else if(cmd==='seek') m.seek(Number(arg)||0);
+    return {ok:true};
+  }
+
+  // ---- Media Session ----
+  function syncMediaSession(state){
+    try{
+      if(!('mediaSession' in navigator)) return;
+      const t=state?.track;
+      if(t){
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title:t.title||'', artist:t.artist||'', album:t.album||'',
+          artwork: t.cover ? [{src:t.cover, sizes:'512x512', type:'image/jpeg'}] : []
+        });
+      }
+      navigator.mediaSession.setActionHandler('play', ()=>window.FirmyMusic?.toggle());
+      navigator.mediaSession.setActionHandler('pause', ()=>window.FirmyMusic?.toggle());
+      navigator.mediaSession.setActionHandler('previoustrack', ()=>window.FirmyMusic?.previous());
+      navigator.mediaSession.setActionHandler('nexttrack', ()=>window.FirmyMusic?.next());
+    }catch{}
+  }
+
+  window.firmy = {
+    getSettings, patchSettings, onSettingsChanged,
+    remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
+    setVKCredentials, getVKStatus, loginVK,
+    prepareMusicSource,
+    listPlaylists, createPlaylist, renamePlaylist, deletePlaylist, duplicatePlaylist,
+    addMusicTracks, removeMusicTrack, clearMusicPlaylist, reorderMusicTrack, shuffleMusicPlaylist,
+    chooseMusicFiles, chooseMusicFolder, scanMusicFolder, chooseMusicPlaylistFile, importMusicPlaylist, exportMusicPlaylist,
+    getLyrics, transcribeLyrics,
+    updateMusicPlayerState, mediaCommand, onMusicPlayerCommand,
+    // stubs for compatibility
+    openExternal:(url)=>window.open(url,'_blank'),
+    copyText:(t)=>navigator.clipboard?.writeText(String(t||'')),
+  };
+
+  // expose for music-player hooks
+  window.FirmyMobileBridge = { syncMediaSession, settings };
+})();

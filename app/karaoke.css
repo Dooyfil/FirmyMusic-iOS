@@ -1,0 +1,33 @@
+/* Karaoke — shared (app + Dynamic Island). Clean, smooth, 60fps-friendly. */
+.k-line{display:inline-block;max-width:100%;white-space:pre-wrap;word-break:break-word}
+.k-chars{display:inline}
+.k-char{
+  display:inline-block;
+  color:rgba(255,255,255,.42);
+  opacity:.55;
+  transform:translateY(0);
+  transition:color .18s ease, opacity .18s ease, text-shadow .18s ease, transform .18s ease;
+  will-change:color,opacity;
+}
+.k-char.k-next{
+  color:rgba(255,255,255,.42);
+  opacity:.55;
+}
+.k-char.k-done{
+  color:rgba(255,255,255,.96);
+  opacity:1;
+  text-shadow:0 0 10px rgba(255,255,255,.10);
+}
+.k-char.k-hot{
+  color:#ffd84a;
+  opacity:1;
+  text-shadow:0 0 14px rgba(255,216,74,.45);
+}
+.k-char.k-word.k-hot{
+  color:#ffe16a;
+  opacity:1;
+  text-shadow:0 0 10px rgba(255,225,106,.55), 0 0 24px rgba(255,200,60,.28);
+}
+.k-char.k-word.k-done{
+  color:rgba(255,255,255,.96);
+}

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0a0c10">
+  <title>FirmyMusic</title>
+  <link rel="stylesheet" href="./karaoke.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="bg-glow bg-glow-a" id="glowA"></div>
+    <div class="bg-glow bg-glow-b" id="glowB"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">♫</div>
+        <div>
+          <div class="brand-name">FirmyMusic</div>
+          <div class="brand-sub" id="vkStatusText">VK не подключён</div>
+        </div>
+      </div>
+      <button class="pill-btn" id="btnVk">Войти в VK</button>
+    </header>
+
+    <main class="main" id="main">
+      <section class="screen active" id="screen-player">
+        <div class="now-card" id="nowCard">
+          <div class="now-cover-wrap">
+            <div class="now-glow" id="nowGlow"></div>
+            <div class="now-cover" id="nowCover"><div class="cover-fallback">♪</div></div>
+          </div>
+          <div class="now-meta">
+            <div class="now-title" id="nowTitle">Ничего не играет</div>
+            <div class="now-artist" id="nowArtist">Выбери трек или включи «Мою волну»</div>
+          </div>
+
+          <div class="progress-wrap">
+            <input type="range" id="seek" class="seek" min="0" max="1000" value="0">
+            <div class="time-row">
+              <span id="timeCur">0:00</span>
+              <span id="timeDur">0:00</span>
+            </div>
+          </div>
+
+          <div class="controls">
+            <button class="ctl small" id="btnShuffle" title="Перемешать">⇄</button>
+            <button class="ctl" id="btnPrev" title="Назад">⏮</button>
+            <button class="ctl play" id="btnPlay" title="Плей/Пауза"><span id="playIcon">▶</span></button>
+            <button class="ctl" id="btnNext" title="Вперёд">⏭</button>
+            <button class="ctl small" id="btnRepeat" title="Повтор">↻</button>
+          </div>
+
+          <div class="sub-controls">
+            <button class="chip" id="btnEq">Эквалайзер</button>
+            <button class="chip" id="btnSpeed">Скорость: <span id="speedLabel">1x</span></button>
+            <button class="chip" id="btnWave">Моя волна</button>
+          </div>
+
+          <div class="lyrics-box" id="lyricsBox">
+            <div class="lyrics-head">
+              <span>Текст</span>
+              <span class="lyrics-status" id="lyricsStatus">—</span>
+            </div>
+            <div class="lyrics-line" id="lyricsLine">Включи трек, чтобы увидеть текст</div>
+            <div class="lyrics-next" id="lyricsNext"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-search">
+        <div class="section-head">
+          <h2>Поиск VK</h2>
+          <p>Музыка из твоего VK аккаунта</p>
+        </div>
+        <div class="search-row">
+          <input id="searchInput" class="input" placeholder="Трек или артист" autocomplete="off">
+          <button class="pill-btn primary" id="btnSearch">Найти</button>
+        </div>
+        <div class="quick-row">
+          <button class="chip" id="btnMyTracks">Мои треки</button>
+          <button class="chip" id="btnRecs">Рекомендации</button>
+        </div>
+        <div class="list" id="searchList"></div>
+      </section>
+
+      <section class="screen" id="screen-playlists">
+        <div class="section-head row">
+          <div>
+            <h2>Плейлисты</h2>
+            <p id="plCount">0 плейлистов</p>
+          </div>
+          <button class="pill-btn" id="btnNewPl">+ Новый</button>
+        </div>
+        <div class="list" id="plList"></div>
+        <div class="section-head row" style="margin-top:14px">
+          <div>
+            <h2 id="queueTitle">Очередь</h2>
+            <p id="queueMeta">Пусто</p>
+          </div>
+          <button class="pill-btn" id="btnAddFile">+ Файл</button>
+        </div>
+        <div class="list" id="queueList"></div>
+      </section>
+
+      <section class="screen" id="screen-settings">
+        <div class="section-head">
+          <h2>Настройки</h2>
+          <p>Плеер для iPhone 12 mini</p>
+        </div>
+        <div class="card">
+          <div class="setting-row">
+            <div><div class="set-title">VK аккаунт</div><div class="set-sub" id="vkStatusFull">Не подключён</div></div>
+            <button class="pill-btn" id="btnVk2">Войти</button>
+          </div>
+          <div class="setting-row">
+            <div><div class="set-title">Токен VK (вручную)</div><div class="set-sub">Если авто-вход не сработал</div></div>
+          </div>
+          <textarea id="tokenInput" class="input textarea" placeholder="Вставь access_token"></textarea>
+          <div class="row gap8" style="margin-top:8px">
+            <button class="pill-btn primary" id="btnSaveToken">Сохранить токен</button>
+            <button class="pill-btn danger" id="btnLogout">Выйти</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div><div class="set-title">Скорость</div><div class="set-sub">Скорость воспроизведения</div></div>
+            <select id="speedSelect" class="input select">
+              <option value="0.75">0.75x</option>
+              <option value="1" selected>1x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2x</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><div class="set-title">Громкость</div><div class="set-sub">Общая громкость</div></div>
+            <input id="vol" type="range" min="0" max="100" value="85" class="seek vol">
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div><div class="set-title">Добавить по ссылке</div><div class="set-sub">Прямая ссылка на аудио</div></div>
+          </div>
+          <div class="row gap8">
+            <input id="urlInput" class="input" placeholder="https://...">
+            <button class="pill-btn" id="btnAddUrl">Добавить</button>
+          </div>
+        </div>
+
+        <div class="card muted-card">
+          <div class="set-title">FirmyMusic iOS</div>
+          <div class="set-sub">Мобильная версия плеера FirmyPower. ПК-версия не изменялась.</div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="player"><span class="tab-ico">▶</span><span>Плеер</span></button>
+      <button class="tab" data-tab="search"><span class="tab-ico">⌕</span><span>Поиск</span></button>
+      <button class="tab" data-tab="playlists"><span class="tab-ico">≡</span><span>Плейлисты</span></button>
+      <button class="tab" data-tab="settings"><span class="tab-ico">⚙</span><span>Настройки</span></button>
+    </nav>
+  </div>
+
+  <!-- EQ Modal -->
+  <div class="eq-backdrop" id="eqBackdrop" style="display:none">
+    <div class="eq-modal">
+      <div class="eq-head">
+        <div class="eq-title">Эквалайзер</div>
+        <div class="eq-head-right">
+          <button class="eq-switch on" id="eqToggle">Вкл</button>
+          <button class="eq-close" id="eqClose">×</button>
+        </div>
+      </div>
+      <div class="eq-presets" id="eqPresets"></div>
+      <div class="eq-graph" id="eqGraph"></div>
+      <div class="eq-foot">
+        <button class="pill-btn" id="eqReset">Сбросить</button>
+        <span class="eq-preset-name" id="eqPresetName">Свой</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="./bridge.js"></script>
+  <script src="./karaoke.js"></script>
+  <script src="./music-player.js"></script>
+  <script src="./ui.js"></script>
+</body>
+</html>
