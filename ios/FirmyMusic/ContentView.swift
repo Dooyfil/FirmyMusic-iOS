@@ -30,7 +30,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let ucc = WKUserContentController()
         ucc.add(self, name: "native")
-        const shim = WKUserScript(source: """
+        let shim = WKUserScript(source: """
         window.FirmyMobileNative = {
           openVKAuth: function(url) {
             return new Promise(function(resolve){ window.__firmyVkAuthResolve = resolve; window.webkit.messageHandlers.native.postMessage({type:'openVKAuth', url:url}); });
