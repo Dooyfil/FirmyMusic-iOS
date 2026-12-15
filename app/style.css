@@ -117,6 +117,7 @@ img{display:block}
   box-shadow:0 10px 24px rgba(255,210,90,.25), inset 0 1px 0 rgba(255,255,255,.8);
 }
 .pill-btn.danger{background:rgba(255,107,107,.12); color:#ffb6b6; border-color:rgba(255,107,107,.2)}
+#btnLoginVK,#btnLogoutVK{width:100%;min-height:46px;border-radius:14px;font-size:15px}
 
 /* Main / screens */
 .main{

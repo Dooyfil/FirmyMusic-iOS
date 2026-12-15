@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 struct ContentView: View {
     @StateObject private var model = WebPlayerModel()
@@ -10,8 +11,8 @@ struct ContentView: View {
             WebPlayerView(model: model)
                 .ignoresSafeArea(edges: .bottom)
         }
-        .sheet(isPresented: $model.showAuth, onDismiss: { model.authSheetDismissed() }) {
-            VKAuthSheet(model: model)
+        .fullScreenCover(isPresented: $model.showAuth, onDismiss: { model.authFlowDismissed() }) {
+            VKAuthView(model: model)
                 .preferredColorScheme(.dark)
         }
     }
@@ -20,18 +21,24 @@ struct ContentView: View {
 final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     @Published var showAuth = false
     @Published var authError: String?
+    @Published var authPhase: String = ""
     @Published var authSessionID = 0
+    @Published var manualBindError: String?
     var authWebView: WKWebView?
     var pendingAuthURL: URL?
     weak var mainWebView: WKWebView?
     private var authResolved = false
+    private var pendingFailMessage: String?
+    private var authScanTimer: Timer?
+    private var authWatchdog: DispatchWorkItem?
 
     private let kateUA = "KateMobileAndroid/56 lite-447 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)"
     private let vkAuthURL = "https://oauth.vk.com/authorize?client_id=2685278&display=mobile&redirect_uri=https://oauth.vk.com/blank.html&scope=audio,offline&response_type=token&v=5.131"
 
-    // Poller injected into the VK auth webview: catches the access token from the
-    // URL fragment OR from page text (VK sometimes renders the token as plain text
-    // on blank.html which the user cannot copy).
+    /// Native-driven page scan: works even if the injected user script fails.
+    private static let pageScanJS = "(function(){try{return String(location.href||'')+'\\n'+String(document.body?(document.body.innerText||document.body.textContent||''):'');}catch(e){return String(location.href||'');}})()"
+
+    /// Injected into the auth webview: fast token capture from URL or visible text.
     private let authPoller = """
     (function(){
       if(window.__vkTokenPollInstalled) return; window.__vkTokenPollInstalled = true;
@@ -52,7 +59,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         if(/oauth\\.vk\\.com|blank\\.html/.test(href)){
           if(/слишком много попыток|flood control|too many (requests|attempts)/i.test(text)){
             stopped = true;
-            post({type:'vkAuthError', message:'VK временно ограничил вход с этого устройства («слишком много попыток»). Подожди 15–60 минут и повтори, либо вставь токен вручную в Настройках.'});
+            post({type:'vkAuthError', message:'VK временно ограничил вход («слишком много попыток»). Подожди 15–60 минут или вставь токен вручную.'});
             return;
           }
         }
@@ -61,6 +68,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
       scan();
     })();
     """
+
+    // MARK: - Main webview (app)
 
     func makeMainWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -82,6 +91,9 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
               try{ window.webkit.messageHandlers.native.postMessage({type:'fetch', id:id, url:url, options: options || {}}); }
               catch(e){ delete window.__firmyFetch[id]; reject(e); }
             });
+          },
+          openExternal: function(url) {
+            try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
           }
         };
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -130,12 +142,18 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             if let s = body["url"] as? String, let url = URL(string: s) {
                 DispatchQueue.main.async {
                     self.authResolved = false
+                    self.pendingFailMessage = nil
                     self.authError = nil
+                    self.manualBindError = nil
+                    self.authPhase = "Открываю VK…"
                     self.authSessionID += 1
                     self.pendingAuthURL = url
                     self.showAuth = true
+                    self.startAuthTimers()
                 }
             }
+        case "openExternal":
+            if let s = body["url"] as? String { openExternal(s) }
         case "fetch":
             handleFetch(body: body, to: sender)
         case "vkToken":
@@ -148,6 +166,81 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         default:
             break
         }
+    }
+
+    // MARK: - Auth helpers
+
+    func openExternal(_ s: String) {
+        if let u = URL(string: s) {
+            DispatchQueue.main.async { UIApplication.shared.open(u) }
+        }
+    }
+
+    func openVKInSafari() { openExternal(vkAuthURL) }
+
+    func retryAuth() {
+        authError = nil
+        pendingFailMessage = nil
+        manualBindError = nil
+        authPhase = "Загружаю VK…"
+        startAuthTimers()
+        if let wv = authWebView, let u = pendingAuthURL {
+            wv.load(URLRequest(url: u))
+        }
+    }
+
+    private func startAuthTimers() {
+        stopAuthTimers()
+        // Native-driven scan every 0.7s: catches the token even if the user script
+        // was not injected or navigation delegates never fire.
+        let t = Timer(timeInterval: 0.7, repeats: true) { [weak self] _ in
+            guard let self = self, let wv = self.authWebView else { return }
+            wv.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in
+                if let s = result as? String { _ = self.extractAndCapture(urlStr: s) }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        authScanTimer = t
+        // Watchdog: never leave the user staring at an endless spinner.
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self, self.showAuth, !self.authResolved, self.authError == nil else { return }
+            self.authError = "VK загружается слишком долго. Нажми «Повторить», открой VK в Safari или вставь токен вручную."
+            self.pendingFailMessage = "Не удалось загрузить страницу VK."
+            self.authPhase = ""
+        }
+        authWatchdog = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: w)
+    }
+
+    private func stopAuthTimers() {
+        authScanTimer?.invalidate(); authScanTimer = nil
+        authWatchdog?.cancel(); authWatchdog = nil
+    }
+
+    /// «Готово»: scan the current page for the token before closing.
+    func finishAuthManual() {
+        guard let wv = authWebView else {
+            failAuth("Токен не найден. Пройди вход в VK до конца.")
+            return
+        }
+        wv.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in
+            let s = (result as? String) ?? (wv.url?.absoluteString ?? "")
+            if !self.extractAndCapture(urlStr: s) {
+                self.failAuth("Токен не найден. Пройди вход в VK до конца и нажми «Готово», либо вставь токен вручную.")
+            }
+        }
+    }
+
+    /// Manual native token entry (works even if the webview is completely broken).
+    func manualBind(token raw: String) {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { manualBindError = "Вставь access_token или полную ссылку"; return }
+        guard let (token, uid) = findToken(in: t, allowRaw: true) else {
+            manualBindError = "Не похоже на токен VK. Вставь ссылку целиком (в ней будет access_token=...)."
+            return
+        }
+        manualBindError = nil
+        captureToken(token: token, userId: uid)
     }
 
     // MARK: - Native fetch bridge (CORS-free VK API access)
@@ -202,7 +295,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    // MARK: - VK token capture (works from URL, fragment or visible page text)
+    // MARK: - VK token capture
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let urlStr = navigationAction.request.url?.absoluteString {
@@ -219,25 +312,45 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard webView === authWebView else { return }
+        DispatchQueue.main.async {
+            if self.authError == nil { self.authPhase = "Загружаю VK…" }
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === authWebView else { return }
-        // Scan the final page: URL + visible text (VK may render the token as text).
-        let js = "(function(){try{return String(location.href||'')+'\\n'+String(document.body?(document.body.innerText||document.body.textContent||''):'');}catch(e){return String(location.href||'');}})()"
-        webView.evaluateJavaScript(js) { result, _ in
-            if let s = result as? String {
-                _ = self.extractAndCapture(urlStr: s)
-            }
+        DispatchQueue.main.async {
+            if self.authError == nil { self.authPhase = "Войди в аккаунт и продолжи" }
+        }
+        webView.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in
+            if let s = result as? String { _ = self.extractAndCapture(urlStr: s) }
         }
     }
 
     @discardableResult
     private func extractAndCapture(urlStr: String) -> Bool {
-        guard let token = match(in: urlStr, pattern: "access_token=([A-Za-z0-9._-]{10,})")
-                ?? match(in: urlStr, pattern: "\"access_token\"\\s*:\\s*\"([A-Za-z0-9._-]{10,})") else { return false }
-        let userId = match(in: urlStr, pattern: "user_id=(\\d+)")
-            ?? match(in: urlStr, pattern: "\"user_id\"\\s*:\\s*\"(\\d+)\"") ?? ""
-        captureToken(token: token, userId: userId)
+        guard let (token, uid) = findToken(in: urlStr, allowRaw: false) else { return false }
+        captureToken(token: token, userId: uid)
         return true
+    }
+
+    /// Finds an access token in a URL / page text / pasted value.
+    private func findToken(in s: String, allowRaw: Bool) -> (String, String)? {
+        if let token = match(in: s, pattern: "access_token=([A-Za-z0-9._-]{10,})")
+            ?? match(in: s, pattern: "\"access_token\"\\s*:\\s*\"([A-Za-z0-9._-]{10,})") {
+            let uid = match(in: s, pattern: "user_id=(\\d+)")
+                ?? match(in: s, pattern: "\"user_id\"\\s*:\\s*\"(\\d+)\"") ?? ""
+            return (token, uid)
+        }
+        if allowRaw {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.range(of: "^[A-Za-z0-9._-]{20,}$", options: .regularExpression) != nil {
+                return (trimmed, "")
+            }
+        }
+        return nil
     }
 
     private func match(in s: String, pattern: String) -> String? {
@@ -254,7 +367,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             return d.removingPercentEncoding ?? d
         }
         if match(in: urlStr, pattern: "[?&#]error=") != nil {
-            return "VK отклонил доступ. Попробуй вставить токен вручную в Настройках."
+            return "VK отклонил доступ. Попробуй вставить токен вручную."
         }
         return nil
     }
@@ -274,47 +387,46 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         })();
         """
         DispatchQueue.main.async {
+            self.stopAuthTimers()
             self.authResolved = true
+            self.authPhase = "Токен получен! Привязываю…"
             self.mainWebView?.evaluateJavaScript(js, completionHandler: nil)
             self.showAuth = false
         }
     }
 
+    /// Keeps the auth screen open with a readable error + fallback buttons.
     private func failAuth(_ message: String) {
         DispatchQueue.main.async {
-            guard !self.authResolved else { return }
-            self.authResolved = true
-            let js = "if(window.__firmyVkAuthResolve){try{window.__firmyVkAuthResolve({ok:false, error:\(self.jsonString(message))});}catch(e){} window.__firmyVkAuthResolve=null;}"
-            self.mainWebView?.evaluateJavaScript(js, completionHandler: nil)
-            self.showAuth = false
+            self.stopAuthTimers()
+            self.authError = message
+            if self.pendingFailMessage == nil { self.pendingFailMessage = message }
+            self.authPhase = ""
         }
     }
 
-    /// Called when the auth sheet is dismissed (Закрыть / swipe down / after capture).
-    func authSheetDismissed() {
+    /// Called when the auth screen is dismissed (Отмена / жест / после захвата токена).
+    func authFlowDismissed() {
+        stopAuthTimers()
         if !authResolved {
             authResolved = true
-            let js = "if(window.__firmyVkAuthResolve){try{window.__firmyVkAuthResolve({ok:false, error:'Вход отменён'});}catch(e){} window.__firmyVkAuthResolve=null;}"
-            DispatchQueue.main.async { self.mainWebView?.evaluateJavaScript(js, completionHandler: nil) }
+            let msg = pendingFailMessage ?? "Вход отменён"
+            resolvePendingAuth(ok: false, error: msg)
         }
         authWebView = nil
         pendingAuthURL = nil
         authError = nil
+        authPhase = ""
+        pendingFailMessage = nil
+        manualBindError = nil
     }
 
-    /// «Готово» in the sheet: scan the current page for the token before closing.
-    func finishAuthManual() {
-        guard let wv = authWebView else {
-            failAuth("Токен не найден. Пройди вход в VK до конца.")
-            return
-        }
-        let js = "(function(){try{return String(location.href||'')+'\\n'+String(document.body?(document.body.innerText||document.body.textContent||''):'');}catch(e){return String(location.href||'');}})()"
-        wv.evaluateJavaScript(js) { result, _ in
-            let s = (result as? String) ?? (wv.url?.absoluteString ?? "")
-            if !self.extractAndCapture(urlStr: s) {
-                self.failAuth("Токен не найден. Пройди вход в VK до конца и нажми «Готово».")
-            }
-        }
+    private func resolvePendingAuth(ok: Bool, error: String?) {
+        var payload = "{\"ok\":\(ok ? "true" : "false")"
+        if let e = error, !ok { payload += ", error:\(jsonString(e))" }
+        payload += "}"
+        let js = "if(window.__firmyVkAuthResolve){try{window.__firmyVkAuthResolve(\(payload));}catch(e){} window.__firmyVkAuthResolve=null;}"
+        DispatchQueue.main.async { self.mainWebView?.evaluateJavaScript(js, completionHandler: nil) }
     }
 
     private func jsonString(_ s: String) -> String {
@@ -329,55 +441,161 @@ struct WebPlayerView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-struct VKAuthSheet: View {
-    @ObservedObject var model: WebPlayerModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                if let err = model.authError {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text(err).font(.footnote).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundColor(.white)
-                    .padding(10)
-                    .background(Color(red: 0.85, green: 0.22, blue: 0.22).opacity(0.95))
-                    .cornerRadius(12)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                }
-                if let url = model.pendingAuthURL {
-                    AuthWebView(model: model, url: url)
-                        .id(model.authSessionID)
-                        .ignoresSafeArea(edges: .bottom)
-                } else {
-                    Spacer()
-                    Text("Нет URL авторизации").foregroundColor(.white)
-                    Spacer()
-                }
-            }
-            .navigationTitle("Вход в VK")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { model.finishAuthManual() } label: {
-                        Text("Готово").bold()
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct AuthWebView: UIViewRepresentable {
     @ObservedObject var model: WebPlayerModel
     let url: URL
     func makeUIView(context: Context) -> WKWebView { model.makeAuthWebView(url: url) }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+// MARK: - Full-screen native VK auth UI
+
+struct VKAuthView: View {
+    @ObservedObject var model: WebPlayerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var showManual = false
+    @State private var manualToken = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Button("Отмена") { dismiss() }
+                    .foregroundColor(.white.opacity(0.85))
+                Spacer()
+                Text("Вход в VK")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Spacer()
+                Button("Готово") { model.finishAuthManual() }
+                    .fontWeight(.semibold)
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color.white.opacity(0.06))
+
+            // Phase / error
+            if let err = model.authError {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text(err)
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Повторить") { model.retryAuth() }
+                        Button("Открыть в Safari") { model.openVKInSafari() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .tint(.white)
+                }
+                .foregroundColor(.white)
+                .padding(10)
+                .background(Color(red: 0.82, green: 0.20, blue: 0.20).opacity(0.95))
+                .cornerRadius(12)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+            } else if !model.authPhase.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .scaleEffect(0.75)
+                    Text(model.authPhase)
+                        .font(.footnote)
+                }
+                .foregroundColor(.white.opacity(0.85))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+
+            // Webview
+            if let url = model.pendingAuthURL {
+                AuthWebView(model: model, url: url)
+                    .id(model.authSessionID)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spacer()
+                Text("Нет URL авторизации")
+                    .foregroundColor(.white)
+                Spacer()
+            }
+
+            // Manual token panel
+            if showManual {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Вставь access_token или полную ссылку из адресной строки")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.7))
+                    TextField("access_token или https://oauth.vk.com/...", text: $manualToken)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .padding(10)
+                        .background(Color.white.opacity(0.08))
+                        .cornerRadius(10)
+                        .foregroundColor(.white)
+                    if let e = model.manualBindError {
+                        Text(e)
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+                    HStack {
+                        Button {
+                            if let s = UIPasteboard.general.string, !s.isEmpty { manualToken = s }
+                        } label: {
+                            Label("Из буфера", systemImage: "doc.on.clipboard")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .tint(.cyan)
+                        Spacer()
+                        Button {
+                            model.manualBind(token: manualToken)
+                        } label: {
+                            Text("Привязать")
+                                .font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                        }
+                        .tint(.yellow)
+                    }
+                }
+                .padding(12)
+                .background(Color.white.opacity(0.06))
+                .cornerRadius(14)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+            }
+
+            // Bottom fallback bar
+            HStack(spacing: 10) {
+                Button {
+                    model.openVKInSafari()
+                } label: {
+                    Label("Открыть в Safari", systemImage: "safari")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .foregroundColor(.white)
+                .background(.ultraThinMaterial, in: Capsule())
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showManual.toggle() }
+                } label: {
+                    Label("Вставить токен", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .foregroundColor(.white)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
 }
