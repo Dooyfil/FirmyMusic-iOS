@@ -110,17 +110,11 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         mainWebView = wv
 
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "app") {
-            // Обновление приложения поверх старого сохраняет контейнер, а WebKit
-            // может отдать страницу из своего дискового кэша — тогда внутри
-            // остаётся старый интерфейс. Чистим только кэш (localStorage с
-            // настройками и токеном VK не трогаем) и грузим файл заново.
-            let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-            WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: Date(timeIntervalSince1970: 0)) {
-                DispatchQueue.main.async {
-                    let dir = url.deletingLastPathComponent()
-                    wv.loadFileURL(url, allowingReadAccessTo: dir)
-                }
-            }
+            // Обновление поверх старого сохраняет контейнер — WebKit может отдать
+            // HTML/CSS/JS из кэша, и внутри останется старый интерфейс.
+            // Грузим file URL с запретом кэша (localStorage токена VK не трогаем).
+            let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+            wv.loadFileRequest(req, allowingReadAccessTo: url.deletingLastPathComponent())
         }
         return wv
     }
