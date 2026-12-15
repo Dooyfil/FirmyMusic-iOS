@@ -34,23 +34,51 @@
     const txt = st.connected ? `VK подключён${st.userId ? ' · id'+st.userId : ''}` : 'VK не подключён';
     $('vkStatusText').textContent = txt;
     $('vkStatusFull').textContent = st.connected ? `Подключён (id: ${st.userId||'—'})` : 'Не подключён';
-    $('btnVk').textContent = st.connected ? 'VK ✓' : 'Войти в VK';
-    $('btnVk2').textContent = st.connected ? 'Переподключить' : 'Войти в VK';
+    $('btnVkLabel').textContent = st.connected ? 'VK ✓' : 'Войти через VK';
+    $('btnVk2Label').textContent = st.connected ? 'Переподключить' : 'Войти через VK';
+    $('btnVk').classList.toggle('connected', !!st.connected);
   }
+
+  // Загружаем всю музыку из VK сразу после входа
+  async function autoLoadMusic(){
+    showTab('search');
+    $('searchList').innerHTML = `<div class="empty">Загружаю твою музыку из VK…</div>`;
+    let items = [];
+    try{ const res = await F.remoteMusicMyTracks(300, 0); items = res.items || []; }catch(e){ console.warn('myTracks', e); }
+    if(!items.length){
+      try{ const r2 = await F.remoteMusicRecommendations(80); items = r2.items || []; }catch(e){ console.warn('recs', e); }
+    }
+    searchResults = items;
+    renderSearchResults(items);
+    if(items.length){
+      toast(`VK подключён · загружено треков: ${items.length}`);
+      try{ await M.playTrack(items[0], items); showTab('player'); }
+      catch(e){ console.warn('autoplay', e); showTab('search'); }
+    } else {
+      toast('VK подключён, но треки не найдены');
+      showTab('search');
+    }
+  }
+
   async function doLogin(){
-    $('btnVk').disabled=true;
+    const btn=$('btnVk');
+    btn.disabled=true;
+    const prevLabel=$('btnVkLabel').textContent;
+    $('btnVkLabel').textContent='Открываю VK…';
     try{
       const r = await F.loginVK();
       if(r && r.ok){
         await refreshVkStatus();
         const v = await (F.verifyVK ? F.verifyVK() : {ok:true});
-        if(v && v.ok) toast('VK подключён ✓');
-        else toast(v && v.error ? ('⚠ '+v.error) : 'VK подключён');
+        if(v && v.ok){ toast('VK подключён ✓'); await autoLoadMusic(); }
+        else { toast(v && v.error ? ('⚠ '+v.error) : 'VK подключён'); await autoLoadMusic(); }
       }
       else if(r && r.error) toast(r.error);
       await refreshVkStatus();
     }catch(e){ toast(e.message||String(e)); }
-    $('btnVk').disabled=false;
+    $('btnVkLabel').textContent = prevLabel;
+    await refreshVkStatus();
+    btn.disabled=false;
   }
   $('btnVk').addEventListener('click', doLogin);
   $('btnVk2').addEventListener('click', doLogin);
@@ -94,7 +122,7 @@
     $('btnPlay').classList.toggle('is-playing', !!st.playing);
     $('btnShuffle').classList.toggle('active', !!st.shuffle);
     $('btnRepeat').classList.toggle('active', st.repeat && st.repeat!=='off');
-    $('btnRepeat').textContent = st.repeat==='one' ? '↻1' : '↻';
+    $('repeatIcon').textContent = st.repeat==='one' ? '↻1' : '↻';
     $('speedLabel').textContent = (st.speed||1)+'x';
     $('speedSelect').value = String(st.speed||1);
     $('vol').value = Math.round((st.volume ?? 0.85)*100);

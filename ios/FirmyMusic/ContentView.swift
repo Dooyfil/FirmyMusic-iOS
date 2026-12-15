@@ -122,7 +122,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let ucc = WKUserContentController()
         ucc.add(self, name: "native")
-        ucc.addUserScript(WKUserScript(source: authPoller, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: authPoller, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController = ucc
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = self
@@ -182,10 +182,13 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         authError = nil
         pendingFailMessage = nil
         manualBindError = nil
+        authResolved = false
         authPhase = "Загружаю VK…"
         startAuthTimers()
         if let wv = authWebView, let u = pendingAuthURL {
             wv.load(URLRequest(url: u))
+        } else {
+            failAuth("Окно VK не открылось. Попробуй ещё раз или вставь токен вручную.")
         }
     }
 
@@ -204,12 +207,15 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Watchdog: never leave the user staring at an endless spinner.
         let w = DispatchWorkItem { [weak self] in
             guard let self = self, self.showAuth, !self.authResolved, self.authError == nil else { return }
-            self.authError = "VK загружается слишком долго. Нажми «Повторить», открой VK в Safari или вставь токен вручную."
-            self.pendingFailMessage = "Не удалось загрузить страницу VK."
-            self.authPhase = ""
+            self.failAuth("VK не отвечает. Нажми «Повторить», открой VK в Safari или вставь токен вручную.")
         }
         authWatchdog = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
+        // If the sheet never produced a webview, don't spin forever.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, self.showAuth, !self.authResolved, self.authError == nil, self.authWebView == nil else { return }
+            self.failAuth("Окно VK не открылось. Нажми «Повторить» или вставь токен вручную.")
+        }
     }
 
     private func stopAuthTimers() {
@@ -322,11 +328,25 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === authWebView else { return }
         DispatchQueue.main.async {
-            if self.authError == nil { self.authPhase = "Войди в аккаунт и продолжи" }
+            if self.authError == nil { self.authPhase = "Войди в аккаунт VK и нажми «Разрешить»" }
         }
         webView.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in
             if let s = result as? String { _ = self.extractAndCapture(urlStr: s) }
         }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === authWebView else { return }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        failAuth("VK не загрузился: \(error.localizedDescription). Нажми «Повторить» или вставь токен вручную.")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === authWebView else { return }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        failAuth("Ошибка загрузки VK: \(error.localizedDescription)")
     }
 
     @discardableResult
@@ -402,6 +422,11 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             self.authError = message
             if self.pendingFailMessage == nil { self.pendingFailMessage = message }
             self.authPhase = ""
+            // Release the JS promise right away so the app button never hangs.
+            if !self.authResolved {
+                self.authResolved = true
+                self.resolvePendingAuth(ok: false, error: message)
+            }
         }
     }
 
