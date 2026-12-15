@@ -467,8 +467,11 @@ struct VKAuthView: View {
                     .font(.headline)
                     .foregroundColor(.white)
                 Spacer()
-                Button("Готово") { model.finishAuthManual() }
-                    .fontWeight(.semibold)
+                Button {
+                    model.finishAuthManual()
+                } label: {
+                    Text("Готово").font(.system(size: 17, weight: .semibold))
+                }
                     .foregroundColor(.white)
             }
             .padding(.horizontal, 16)
