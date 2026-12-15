@@ -124,12 +124,13 @@ async function fetchWaveChunk(limit=20){
     for(const seed of seeds.slice(0,2)){
       const target=(seed&&seed.ownerId&&seed.audioId)?`${seed.ownerId}_${seed.audioId}`:'';
       try{
-        const recs=await window.firmy.remoteMusicRecommendations(limit,target);
-        if(Array.isArray(recs)&&recs.length){out.push(...recs);break;}
+        const res=await window.firmy.remoteMusicRecommendations(limit,target);
+        const arr=Array.isArray(res)?res:((res&&res.items)||[]);
+        if(arr.length){out.push(...arr);break;}
       }catch{ /* try next seed */ }
     }
     if(!out.length){
-      try{const recs=await window.firmy.remoteMusicRecommendations(limit,'');if(Array.isArray(recs))out.push(...recs);}catch{ /* offline */ }
+      try{const res=await window.firmy.remoteMusicRecommendations(limit,'');const arr=Array.isArray(res)?res:((res&&res.items)||[]);if(arr.length)out.push(...arr);}catch{ /* offline */ }
     }
   }catch{ /* noop */ }
   return out.filter(t=>t&&(t.src||t.originalSrc||t.title));

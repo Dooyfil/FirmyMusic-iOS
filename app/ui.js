@@ -41,8 +41,14 @@
     $('btnVk').disabled=true;
     try{
       const r = await F.loginVK();
-      if(r && r.ok){ await refreshVkStatus(); toast('VK подключён'); }
+      if(r && r.ok){
+        await refreshVkStatus();
+        const v = await (F.verifyVK ? F.verifyVK() : {ok:true});
+        if(v && v.ok) toast('VK подключён ✓');
+        else toast(v && v.error ? ('⚠ '+v.error) : 'VK подключён');
+      }
       else if(r && r.error) toast(r.error);
+      await refreshVkStatus();
     }catch(e){ toast(e.message||String(e)); }
     $('btnVk').disabled=false;
   }
@@ -51,16 +57,20 @@
   $('btnSaveToken').addEventListener('click', async ()=>{
     const token=$('tokenInput').value.trim();
     if(!token) return toast('Вставь токен');
-    await F.setVKCredentials(token, '');
+    const r = await F.setVKCredentials(token, '');
+    if(r && r.ok===false) return toast(r.error||'Не удалось сохранить токен');
     $('tokenInput').value='';
     await refreshVkStatus();
-    toast('Токен сохранён');
+    const v = await (F.verifyVK ? F.verifyVK() : {ok:true});
+    if(v && v.ok) toast('Токен сохранён ✓');
+    else toast(v && v.error ? ('⚠ '+v.error) : 'Токен сохранён');
   });
   $('btnLogout').addEventListener('click', async ()=>{
     await F.setVKCredentials('', '');
     await refreshVkStatus();
     toast('VK отключён');
   });
+  if(F.onSettingsChanged) F.onSettingsChanged(()=>{ refreshVkStatus(); });
 
   // ---- Now playing render ----
   function renderNowPlaying(st){

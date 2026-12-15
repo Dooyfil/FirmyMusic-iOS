@@ -26,16 +26,56 @@
   function vkParams(params={}){
     return new URLSearchParams({ access_token: settings.vkAccessToken||'', v: VK_VER, ...Object.fromEntries(Object.entries(params).map(([k,v])=>[k,String(v??'')])) }).toString();
   }
+  function withTimeout(promise, ms, message){
+    let t=null;
+    const timeout = new Promise((_,rej)=>{ t=setTimeout(()=>rej(new Error(message||'Таймаут')), ms); });
+    return Promise.race([promise, timeout]).finally(()=>{ clearTimeout(t); });
+  }
+  async function netFetchText(url, opts={}){
+    const timeoutMs = Number(opts.timeout)||15000;
+    const ctrl = (typeof AbortController!=='undefined') ? new AbortController() : null;
+    const t = ctrl ? setTimeout(()=>ctrl.abort(), timeoutMs) : null;
+    try{
+      const init = { headers: Object.assign({'Accept':'application/json, text/plain, */*'}, opts.headers||{}) };
+      if(ctrl) init.signal = ctrl.signal;
+      if(opts.method) init.method = opts.method;
+      if(opts.body) init.body = opts.body;
+      const r = await fetch(url, init);
+      const text = await r.text();
+      return { ok:r.ok, status:r.status, text };
+    } finally { if(t) clearTimeout(t); }
+  }
   async function vkFetchJson(url){
-    // Prefer native bridge (no CORS) when running inside iOS app
-    if(window.FirmyMobileNative && typeof window.FirmyMobileNative.fetchJson === 'function'){
-      const res = await window.FirmyMobileNative.fetchJson(url);
-      if(!res || !res.ok) throw new Error((res && res.error) || 'Ошибка сети');
-      const text = res.text || '';
-      try { return JSON.parse(text); } catch { throw new Error('VK вернул неверный ответ'); }
+    // 1) Native bridge (no CORS) when running inside the iOS app — with timeout.
+    const native = window.FirmyMobileNative;
+    if(native && typeof native.fetchJson === 'function'){
+      let res = null;
+      try{
+        res = await withTimeout(native.fetchJson(url, {timeout:15000}), 18000, 'Таймаут запроса к VK');
+      }catch(e){
+        window.__firmyLastNetError = String((e && e.message) || e);
+      }
+      if(res){
+        const text = res.text || '';
+        if(res.ok || (Number(res.status) > 0 && text)){
+          if(!text) throw new Error('Пустой ответ VK' + (res.status ? ' (HTTP '+res.status+')' : ''));
+          try{ return JSON.parse(text); }
+          catch{ throw new Error('VK вернул не-JSON ответ (HTTP '+(res.status||'?')+'). Проверь токен.'); }
+        }
+        throw new Error(res.error || 'Нет связи с VK');
+      }
+      // native bridge failed → fall through to plain fetch
     }
-    const r = await fetch(url);
-    return await r.json();
+    // 2) Fallback: plain fetch (may be blocked by CORS in a file:// page)
+    try{
+      const r = await netFetchText(url);
+      if(!r.text) throw new Error('Пустой ответ VK (HTTP '+r.status+')');
+      try{ return JSON.parse(r.text); }
+      catch{ throw new Error('VK вернул не-JSON ответ (HTTP '+r.status+')'); }
+    }catch(e){
+      const bridge = window.__firmyLastNetError ? ' (мост: '+window.__firmyLastNetError+')' : '';
+      throw new Error('Не удалось запросить VK: '+((e && e.message) || e)+bridge);
+    }
   }
 
   // callback used by native Swift bridge
@@ -49,12 +89,13 @@
   };
 
   async function vkRequest(method, params={}){
-    if(!settings.vkAccessToken) throw new Error('VK не подключён. Нажми «Войти в VK» и вставь токен.');
+    if(!settings.vkAccessToken) throw new Error('VK не подключён. Нажми «Войти в VK».');
     const data = await vkFetchJson(`${VK_API}/${method}?${vkParams(params)}`);
     if(data?.error){
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
-      if(code===5) throw new Error('VK: токен недействителен. Войди заново.');
-      if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio.');
+      if(/unknown method/i.test(msg) || code===3) throw new Error(`VK: метод ${method} недоступен для этого токена. Нужен токен с правами audio — выйди и войди заново. (${msg})`);
+      if(code===5) throw new Error('VK: токен недействителен или истёк. Войди в VK заново.');
+      if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio, offline.');
       throw new Error(msg);
     }
     return data?.response;
@@ -118,7 +159,11 @@
     // On iOS wrapper we'll intercept the redirect; in browser show instructions.
     const authUrl = 'https://oauth.vk.com/authorize?client_id=2685278&display=mobile&redirect_uri=https://oauth.vk.com/blank.html&scope=audio,offline&response_type=token&v=5.131';
     if(window.FirmyMobileNative && window.FirmyMobileNative.openVKAuth){
-      return await window.FirmyMobileNative.openVKAuth(authUrl);
+      try{
+        const p = window.FirmyMobileNative.openVKAuth(authUrl);
+        const timeout = new Promise(res=>setTimeout(()=>res({ok:false, error:'Вход отменён (таймаут)'}), 300000));
+        return await Promise.race([p, timeout]);
+      }catch(e){ return {ok:false, error:e.message||String(e)}; }
     }
     // fallback: open and ask user to paste
     window.open(authUrl, '_blank');
@@ -131,7 +176,40 @@
     return { ok:true, token:settings.vkAccessToken, userId:settings.vkUserId };
   }
   function getVKStatus(){ return { connected:Boolean(settings.vkAccessToken), userId:settings.vkUserId||'' }; }
-  function setVKCredentials(token,userId){ settings.vkAccessToken=String(token||'').trim(); settings.vkUserId=String(userId||'').trim(); saveSettings(); return {ok:Boolean(settings.vkAccessToken)}; }
+  function extractVkToken(raw){
+    const s=String(raw||'').trim();
+    if(!s) return '';
+    let m=s.match(/access_token=([A-Za-z0-9._-]{10,})/); if(m) return m[1];
+    m=s.match(/"access_token"\s*:\s*"([A-Za-z0-9._-]{10,})"/); if(m) return m[1];
+    try{ const i=s.indexOf('#'); if(i>=0){ const t=new URLSearchParams(s.slice(i+1)).get('access_token'); if(t) return t; } }catch{}
+    try{ const t=new URLSearchParams(s).get('access_token'); if(t) return t; }catch{}
+    const cut=s.split(/[&#?]/)[0].trim();
+    if(/^[A-Za-z0-9._-]{20,}$/.test(cut)) return cut;
+    return '';
+  }
+  function extractVkUserId(raw){
+    const s=String(raw||'');
+    let m=s.match(/user_id=(\d+)/); if(m) return m[1];
+    m=s.match(/"user_id"\s*:\s*"(\d+)"/); if(m) return m[1];
+    try{ const i=s.indexOf('#'); if(i>=0){ const t=new URLSearchParams(s.slice(i+1)).get('user_id'); if(t) return t; } }catch{}
+    return '';
+  }
+  function setVKCredentials(token,userId){
+    const raw=String(token||'').trim();
+    if(!raw){ settings.vkAccessToken=''; settings.vkUserId=''; saveSettings(); return {ok:true, connected:false}; }
+    const parsed=extractVkToken(raw);
+    if(!parsed) return {ok:false, error:'Это не токен VK. Вставь ссылку с access_token целиком или сам токен.'};
+    if(parsed.length<20) return {ok:false, error:'Токен слишком короткий — скопируй его полностью.'};
+    settings.vkAccessToken=parsed;
+    settings.vkUserId=String(userId||'').trim() || extractVkUserId(raw) || settings.vkUserId || '';
+    saveSettings();
+    return {ok:true, connected:true, token:parsed, userId:settings.vkUserId};
+  }
+  async function verifyVK(){
+    if(!settings.vkAccessToken) return {ok:false, error:'VK не подключён'};
+    try{ await vkRequest('audio.get', {count:1}); return {ok:true}; }
+    catch(e){ return {ok:false, error:e.message||String(e)}; }
+  }
 
   // ---- Playlists (localStorage) ----
   function loadPlaylists(){
@@ -200,8 +278,8 @@
       const artist=encodeURIComponent(media?.artist||''); const title=encodeURIComponent(media?.title||'');
       if(!artist && !title) return { ok:true, found:false };
       // LRCLIB
-      const r=await fetch(`https://lrclib.net/api/search?artist_name=${artist}&track_name=${title}`);
-      if(r.ok){ const list=await r.json(); const best=(Array.isArray(list)?list:[]).find(x=>x.syncedLyrics||x.plainLyrics);
+      const r=await netFetchText(`https://lrclib.net/api/search?artist_name=${artist}&track_name=${title}`, {timeout:9000});
+      if(r.ok){ const list=JSON.parse(r.text); const best=(Array.isArray(list)?list:[]).find(x=>x.syncedLyrics||x.plainLyrics);
         if(best){
           const synced = best.syncedLyrics ? parseLrc(best.syncedLyrics) : null;
           const plain = best.plainLyrics ? String(best.plainLyrics).split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : [];
@@ -258,7 +336,7 @@
   window.firmy = {
     getSettings, patchSettings, onSettingsChanged,
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
-    setVKCredentials, getVKStatus, loginVK,
+    setVKCredentials, getVKStatus, loginVK, verifyVK,
     prepareMusicSource,
     listPlaylists, createPlaylist, renamePlaylist, deletePlaylist, duplicatePlaylist,
     addMusicTracks, removeMusicTrack, clearMusicPlaylist, reorderMusicTrack, shuffleMusicPlaylist,

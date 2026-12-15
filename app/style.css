@@ -434,3 +434,87 @@ img{display:block}
 @keyframes markSheen{0%,60%{transform:translateX(-120%)}100%{transform:translateX(140%)}}
 .lyrics-box{position:relative;overflow:hidden}
 .lyrics-box::before{content:'';position:absolute;top:-40%;left:-10%;width:60%;height:180%;background:linear-gradient(115deg,transparent,rgba(255,255,255,.08),transparent);transform:rotate(8deg);animation:sheen 9s ease-in-out infinite;pointer-events:none}
+
+/* ============ FirmyMusic 2.0 — iOS Liquid Glass overhaul ============ */
+
+/* lighter screen transition: no full-area blur (was janky) */
+@keyframes screenIn{from{opacity:0;transform:translateY(12px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+
+/* iOS large titles */
+.section-head h2{font-size:34px;font-weight:800;letter-spacing:-.045em;line-height:1.02}
+.section-kicker{letter-spacing:.18em}
+
+/* deeper frosted glass everywhere */
+.topbar,.tabs{backdrop-filter:blur(34px) saturate(180%);-webkit-backdrop-filter:blur(34px) saturate(180%)}
+.topbar{background:linear-gradient(180deg, rgba(255,255,255,.15), rgba(255,255,255,.06));border-color:rgba(255,255,255,.17);box-shadow:0 14px 36px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.35)}
+.glass-card{
+  backdrop-filter:blur(30px) saturate(175%);
+  -webkit-backdrop-filter:blur(30px) saturate(175%);
+  background:linear-gradient(165deg, rgba(255,255,255,.14), rgba(255,255,255,.05) 45%, rgba(255,255,255,.075));
+  border-color:rgba(255,255,255,.16);
+  box-shadow:0 24px 60px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(255,255,255,.06), inset 0 0 30px rgba(255,255,255,.03);
+}
+.glass-inset{backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%)}
+.track{backdrop-filter:blur(14px) saturate(145%);-webkit-backdrop-filter:blur(14px) saturate(145%)}
+.lyrics-box{backdrop-filter:blur(26px) saturate(165%);-webkit-backdrop-filter:blur(26px) saturate(165%);background:linear-gradient(180deg,rgba(0,0,0,.24),rgba(255,255,255,.055))}
+.pill-btn,.chip,.ctl,.tab,.t-btn,.eq-preset,.eq-switch,.eq-close{backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%)}
+
+/* rotating liquid border glow on the now-playing card */
+@property --ang{syntax:'<angle>';initial-value:0deg;inherits:false}
+.now-card::after{
+  content:'';position:absolute;inset:0;border-radius:inherit;padding:1.5px;
+  background:conic-gradient(from var(--ang,0deg), rgba(255,216,120,0) 0deg, rgba(255,216,120,.65) 60deg, rgba(143,211,255,.55) 130deg, rgba(255,255,255,.28) 190deg, rgba(255,216,120,0) 260deg, rgba(255,216,120,0) 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  pointer-events:none; z-index:3;
+  animation:borderSpin 7s linear infinite;
+}
+@keyframes borderSpin{to{--ang:360deg}}
+
+/* tabs: floating iOS bar */
+.tabs{background:linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.07));border-color:rgba(255,255,255,.18);box-shadow:0 20px 50px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.38)}
+
+/* iOS press feedback */
+.pill-btn:active,.chip:active,.ctl:active,.tab:active,.t-btn:active,.eq-preset:active,.eq-switch:active,.eq-close:active{transform:scale(.94)}
+.pill-btn,.chip,.ctl,.tab,.t-btn,.eq-preset{transition:transform .15s cubic-bezier(.2,.9,.2,1), background .2s ease, box-shadow .2s ease, border-color .2s ease, color .2s ease}
+
+/* focus rings (accessibility) */
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid rgba(255,216,120,.65);outline-offset:2px}
+
+/* iOS scrolling + selection */
+.main::-webkit-scrollbar{width:0;height:0}
+.eq-modal::-webkit-scrollbar{width:0}
+::selection{background:rgba(255,216,120,.4);color:#12141a}
+.now-title,.t-title,.set-title,.lyrics-line{-webkit-user-select:text;user-select:text}
+
+/* settings: inset grouped rows with hairlines */
+.card .setting-row + .setting-row{border-top:1px solid rgba(255,255,255,.07);padding-top:12px}
+.set-title{letter-spacing:-.01em}
+
+/* inputs like iOS */
+.input{background:rgba(255,255,255,.07);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.input:focus{background:rgba(255,255,255,.10)}
+
+/* EQ sheet: iOS modal grab handle */
+.eq-modal::before{content:'';display:block;width:38px;height:5px;border-radius:99px;background:rgba(255,255,255,.3);margin:-4px auto 12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+.eq-modal{backdrop-filter:blur(40px) saturate(190%);-webkit-backdrop-filter:blur(40px) saturate(190%)}
+
+/* empty states */
+.empty{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02));border-style:solid;border-color:rgba(255,255,255,.11)}
+
+/* playing states */
+#btnPlay.is-playing{box-shadow:0 16px 40px rgba(255,206,84,.45), 0 0 26px rgba(255,216,120,.35), inset 0 1px 0 rgba(255,255,255,.9)}
+.track.playing .t-title{color:#ffe9a0}
+
+/* ambient deeper */
+.ambient-a{background:rgba(120,200,255,.30)}
+.ambient-b{background:rgba(255,216,120,.24)}
+.ambient-c{background:rgba(180,130,255,.20)}
+
+/* brand: iOS fluid */
+.brand-name{background:linear-gradient(120deg,#ffffff 20%,#ffe9a8 50%,#bfe4ff 85%);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* touch: prevent double-tap zoom leftovers */
+html{-webkit-text-size-adjust:100%}
