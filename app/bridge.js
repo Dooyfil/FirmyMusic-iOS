@@ -26,10 +26,31 @@
   function vkParams(params={}){
     return new URLSearchParams({ access_token: settings.vkAccessToken||'', v: VK_VER, ...Object.fromEntries(Object.entries(params).map(([k,v])=>[k,String(v??'')])) }).toString();
   }
+  async function vkFetchJson(url){
+    // Prefer native bridge (no CORS) when running inside iOS app
+    if(window.FirmyMobileNative && typeof window.FirmyMobileNative.fetchJson === 'function'){
+      const res = await window.FirmyMobileNative.fetchJson(url);
+      if(!res || !res.ok) throw new Error((res && res.error) || 'Ошибка сети');
+      const text = res.text || '';
+      try { return JSON.parse(text); } catch { throw new Error('VK вернул неверный ответ'); }
+    }
+    const r = await fetch(url);
+    return await r.json();
+  }
+
+  // callback used by native Swift bridge
+  window.__firmyResolveFetch = function(id, payload){
+    const map = window.__firmyFetch || {};
+    const entry = map[id];
+    if(!entry) return;
+    delete map[id];
+    if(payload && payload.ok) entry.resolve(payload);
+    else entry.reject(new Error((payload && payload.error) || 'Ошибка сети'));
+  };
+
   async function vkRequest(method, params={}){
     if(!settings.vkAccessToken) throw new Error('VK не подключён. Нажми «Войти в VK» и вставь токен.');
-    const r = await fetch(`${VK_API}/${method}?${vkParams(params)}`);
-    const data = await r.json();
+    const data = await vkFetchJson(`${VK_API}/${method}?${vkParams(params)}`);
     if(data?.error){
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
       if(code===5) throw new Error('VK: токен недействителен. Войди заново.');
