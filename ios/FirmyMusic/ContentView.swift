@@ -366,8 +366,9 @@ struct VKAuthSheet: View {
                     Button("Закрыть") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { model.finishAuthManual() }
-                        .fontWeight(.semibold)
+                    Button { model.finishAuthManual() } label: {
+                        Text("Готово").bold()
+                    }
                 }
             }
         }
