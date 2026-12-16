@@ -1,8 +1,9 @@
 'use strict';
-/* FirmyMusic 3.0 — Aurora UI (полный рерайт).
-   Важно: движок отдаёт state с полями currentTrack / positionMs / durationMs /
-   playbackStatus / currentQueue / wave — старый UI читал несуществующие
-   st.track / st.playing / st.currentTime, из-за чего экран не обновлялся. */
+/* FirmyMusic 4.0 — PULSE UI.
+   Движок отдаёт state: currentTrack / positionMs / durationMs /
+   playbackStatus / currentQueue / wave (см. music-player.js snapshot).
+   3 способа входа: (1) окно OAuth в приложении, (2) Safari + буфер обмена,
+   (3) токен вручную. Токен ВСЕГДА проверяется через account.get ДО сохранения. */
 (function(){
   const $ = (id)=>document.getElementById(id);
   const M = window.FirmyMusic;
@@ -11,6 +12,7 @@
   const screens = ['player','search','playlists','settings'];
   let activeTab = 'player';
   let searchResults = [];
+  let lastListKind = 'my'; // 'my' | 'rec' | 'search' | 'fav' | 'history'
 
   /* ================= helpers ================= */
   function fmtMs(ms){ try{ return M.fmtTime(ms); }catch{ return '0:00'; } }
@@ -24,6 +26,13 @@
     return c || null;
   }
   function isPlaying(st){ return st.playbackStatus === 'Playing'; }
+  function srcTag(t){
+    if(!t) return '—';
+    const s = String(t.source||'').toLowerCase();
+    if(s==='vk' || String(t.src||t.originalSrc||'').includes('vk')) return 'VK';
+    if(s==='local' || String(t.src||t.originalSrc||'').startsWith('file')) return 'FILE';
+    return s ? s.toUpperCase() : 'URL';
+  }
 
   /* ================= tabs ================= */
   function showTab(name){
@@ -47,7 +56,7 @@
     el.textContent = msg;
     el.style.opacity = '1';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(()=>{ el.style.opacity='0'; }, 1900);
+    toastTimer = setTimeout(()=>{ el.style.opacity='0'; }, 2200);
   }
   window.toast = toast;
 
@@ -104,25 +113,27 @@
   function updateSleepUI(){
     const bar=$('sleepBar'), label=$('sleepLabel');
     if(!bar||!label) return;
-    if(!sleepAt){ bar.hidden = true; label.textContent = 'Сон'; return; }
+    if(!sleepAt){ bar.hidden = true; label.textContent = 'СОН'; return; }
     const left = Math.max(0, sleepAt - Date.now());
     const m = Math.floor(left/60000), s = Math.floor((left%60000)/1000);
     bar.hidden = false;
-    $('sleepInfo').textContent = 'Таймер сна: пауза через ' + m + ':' + String(s).padStart(2,'0');
-    label.textContent = 'Сон ' + m + 'м';
+    $('sleepInfo').textContent = 'Пауза через ' + m + ':' + String(s).padStart(2,'0');
+    label.textContent = 'СОН ' + m + 'М';
   }
   setInterval(()=>{ if(sleepAt) updateSleepUI(); }, 1000);
 
-  /* ================= VK ================= */
+  /* ================= VK: статус ================= */
   async function refreshVkStatus(){
     try{
       const st = await F.getVKStatus();
       const connected = !!st.connected;
-      $('vkStatusText').textContent = connected ? ('VK подключён' + (st.userId ? ' · id'+st.userId : '')) : 'VK не подключён';
-      $('vkStatusFull').textContent = connected ? ('Подключён (id: '+(st.userId||'—')+')') : 'Не подключён';
-      $('btnVkLabel').textContent = connected ? 'VK ✓' : 'Войти';
+      const idPart = st.userId ? (' · id'+st.userId) : '';
+      $('vkStatusText').textContent = connected ? ('VK подключён'+idPart) : 'VK не подключён';
+      $('vkStatusFull').textContent = connected ? ('Подключён (id: '+(st.userId||'—')+') · токен сохранён') : 'Не подключён — выбери способ ниже';
+      $('btnVkLabel').textContent = connected ? 'VK ✓' : 'Вход';
       $('btnVk2Label').textContent = connected ? 'Переподключить' : 'Войти';
       $('btnVk').classList.toggle('connected', connected);
+      const lo=$('btnLogout'); if(lo) lo.style.opacity = connected ? '1' : '.45';
     }catch(e){ console.warn('vkStatus', e); }
   }
 
@@ -135,6 +146,7 @@
       try{ const r2 = await F.remoteMusicRecommendations(80); items = r2.items || []; }catch(e){ console.warn('recs', e); }
     }
     searchResults = items;
+    lastListKind = 'my';
     renderSearchResults(items);
     if(items.length){
       toast('VK подключён · загружено треков: ' + items.length);
@@ -145,9 +157,14 @@
     }
   }
 
+  /* ================= ВХОД: 3 способа ================= */
+
+  // Способ 1 — окно авторизации прямо в приложении (SFSafariViewController / веб-вью)
   async function doLogin(){
     const btn = $('btnVk');
-    btn.disabled = true;
+    const btn2 = $('btnVk2');
+    if(btn) btn.disabled = true;
+    if(btn2) btn2.disabled = true;
     const prev = $('btnVkLabel').textContent;
     $('btnVkLabel').textContent = 'Открываю VK…';
     try{
@@ -163,25 +180,53 @@
     }catch(e){ toast(e.message||String(e)); }
     $('btnVkLabel').textContent = prev;
     await refreshVkStatus();
-    btn.disabled = false;
+    if(btn) btn.disabled = false;
+    if(btn2) btn2.disabled = false;
   }
   $('btnVk').addEventListener('click', doLogin);
   $('btnVk2').addEventListener('click', doLogin);
 
-  $('btnSaveToken').addEventListener('click', async ()=>{
-    const token = $('tokenInput').value.trim();
-    if(!token) return toast('Вставь токен');
-    const r = await F.setVKCredentials(token, '');
+  // Способ 2 — вход через Safari: открываем OAuth → пользователь копирует
+  // адресную строку → возвращает и жмёт «Вставить» (или «СОХРАНИТЬ ТОКЕН»)
+  const VK_OAUTH_URL = 'https://oauth.vk.com/authorize?client_id=2685278&redirect_uri=https://oauth.vk.com/blank.html&response_type=token&scope=audio,offline&display=touch&v=5.131';
+  $('btnLoginBrowser').addEventListener('click', ()=>{
+    try{
+      F.openExternal(VK_OAUTH_URL);
+      toast('Safari открыт → войди → скопируй адресную строку');
+    }catch(e){ toast('Не удалось открыть Safari'); }
+  });
+  $('btnClip').addEventListener('click', async ()=>{
+    const btn = $('btnClip');
+    btn.disabled = true; btn.textContent = '…';
+    try{
+      const clip = await F.clipboardGet();
+      if(!clip || !String(clip).trim()){ toast('Буфер пуст — скопируй адресную строку VK'); return; }
+      $('tokenInput').value = String(clip).trim();
+      await saveTokenFlow();
+    }catch(e){ toast(e.message||String(e)); }
+    finally{ btn.disabled = false; btn.textContent = 'Вставить'; }
+  });
+
+  // Способ 3 — токен вручную. ВАЖНО: checkToken валидирует через account.get
+  // ДО записи в настройки — мусорный токен не затирает аккаунт.
+  async function saveTokenFlow(){
+    const raw = $('tokenInput').value.trim();
+    if(!raw) return toast('Вставь токен или ссылку');
+    const chk = await F.checkToken(raw);
+    if(!chk || !chk.ok) return toast('⚠ ' + ((chk && chk.error) || 'Токен не прошёл проверку'));
+    const r = await F.setVKCredentials(chk.token, chk.userId || '');
     if(r && r.ok===false) return toast(r.error||'Не удалось сохранить токен');
     $('tokenInput').value = '';
     await refreshVkStatus();
-    const v = await (F.verifyVK ? F.verifyVK() : {ok:true});
-    toast(v && v.ok ? 'Токен сохранён ✓' : (v && v.error ? ('⚠ '+v.error) : 'Токен сохранён'));
-  });
+    toast('Токен сохранён ✓ (id: '+(chk.userId||'—')+')');
+    await autoLoadMusic();
+  }
+  $('btnSaveToken').addEventListener('click', saveTokenFlow);
   $('btnLogout').addEventListener('click', async ()=>{
     await F.setVKCredentials('', '');
+    $('tokenInput').value = '';
     await refreshVkStatus();
-    toast('VK отключён');
+    toast('VK отключён — токен удалён');
   });
   if(F.onSettingsChanged) F.onSettingsChanged(()=>{ refreshVkStatus(); });
 
@@ -209,13 +254,17 @@
     } else {
       if(cov.dataset.src){ cov.innerHTML = '<span class="art-note">♪</span>'; cov.dataset.src=''; }
       const g=$('nowGlow');
-      g.style.background = 'linear-gradient(135deg, color-mix(in srgb,var(--a1) 60%, transparent), color-mix(in srgb,var(--a2) 40%, transparent))';
+      g.style.background = 'linear-gradient(135deg, rgba(198,255,46,.4), rgba(0,229,255,.25))';
       g.style.opacity = '.55';
     }
 
     const playing = isPlaying(st);
+    const stopped = !t;
     $('playIcon').textContent = playing ? '⏸' : '▶';
     $('btnPlay').classList.toggle('is-playing', playing);
+    $('tagState').textContent = stopped ? 'STOP' : (playing ? 'PLAY' : 'PAUSE');
+    $('tagState').classList.toggle('live', playing);
+    $('tagSrc').textContent = srcTag(t);
     $('btnShuffle').classList.toggle('active', !!st.shuffle);
     $('btnRepeat').classList.toggle('active', !!st.repeat && st.repeat!=='off');
     $('repeatIcon').textContent = st.repeat==='one' ? '1' : '';
@@ -230,7 +279,7 @@
     $('timeCur').textContent = fmtMs(posMs);
     $('timeDur').textContent = fmtMs(durMs);
     const seek = $('seek');
-    if(!seek._dragging){
+    if(seek && !seek._dragging){
       seek.value = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
       seek.style.setProperty('--seek-pct', (durMs>0 ? (posMs/durMs)*100 : 0) + '%');
     }
@@ -238,7 +287,7 @@
     $('btnWave').classList.toggle('active', !!st.wave);
 
     const q = st.currentQueue || [];
-    $('queueMeta').textContent = q.length + ' треков';
+    const qm=$('queueMeta'); if(qm) qm.textContent = q.length ? (q.length+' треков') : 'Пусто';
     renderHeart();
   }
 
@@ -250,6 +299,7 @@
     const plain = l.plainLines || [];
     const posMs = st.positionMs||0;
     const box = $('lyricsLine');
+    if(!box) return;
 
     if(!track){
       $('lyricsStatus').textContent = '—';
@@ -337,6 +387,7 @@
   async function doSearch(){
     const q = $('searchInput').value.trim();
     if(!q) return;
+    lastListKind = 'search';
     $('searchList').innerHTML = '<div class="empty">Ищу…</div>';
     try{
       const res = await F.remoteMusicSearch(q, 'vk', 50, 0);
@@ -348,23 +399,41 @@
   $('searchInput').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
 
   async function loadList(kind, fn, label){
+    lastListKind = kind;
     $('searchList').innerHTML = '<div class="empty">'+label+'</div>';
     try{
       const res = await fn();
-      searchResults = res.items || [];
+      searchResults = (res && res.items) || res || [];
       renderSearchResults(searchResults);
     }catch(e){ $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>'; }
   }
   $('btnMyTracks').addEventListener('click', ()=>loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Загружаю мои треки…'));
   $('btnRecs').addEventListener('click', ()=>loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Загружаю рекомендации…'));
   $('btnFav').addEventListener('click', ()=>{
+    lastListKind = 'fav';
     searchResults = favs.slice();
     renderSearchResults(searchResults);
     if(!favs.length) toast('В избранном пока пусто');
   });
+  $('btnHistory').addEventListener('click', ()=>{
+    lastListKind = 'history';
+    const h = (M.getListeningHistory && M.getListeningHistory()) || [];
+    searchResults = h.map(x=>x.track).filter(Boolean);
+    renderSearchResults(searchResults);
+    if(!searchResults.length) toast('История пуста — послушай музыку');
+  });
+  $('btnRefresh').addEventListener('click', ()=>{
+    if(lastListKind==='search') doSearch();
+    else if(lastListKind==='rec') loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Обновляю рекомендации…');
+    else if(lastListKind==='fav'){ searchResults=favs.slice(); renderSearchResults(searchResults); }
+    else if(lastListKind==='history'){ const h=(M.getListeningHistory&&M.getListeningHistory())||[]; searchResults=h.map(x=>x.track).filter(Boolean); renderSearchResults(searchResults); }
+    else loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Обновляю мои треки…');
+    toast('Обновлено');
+  });
 
   function renderSearchResults(items){
     const host = $('searchList');
+    if(!host) return;
     if(!items || !items.length){ host.innerHTML = '<div class="empty">Ничего не найдено</div>'; return; }
     const curId = (M.getState().currentTrack||{}).id;
     host.innerHTML = items.map((t,i)=>{
@@ -437,6 +506,7 @@
     const st = M.getState();
     const q = st.currentQueue || [];
     const curId = (st.currentTrack||{}).id;
+    const qt=$('queueTitle'); if(qt) qt.textContent = 'ОЧЕРЕДЬ';
     if(!q.length){ $('queueList').innerHTML = '<div class="empty">Очередь пуста. Добавь треки из поиска или файлом.</div>'; return; }
     $('queueList').innerHTML = q.slice(0,200).map((t,i)=>{
       const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
@@ -483,6 +553,17 @@
     const url = $('urlInput').value.trim(); if(!url) return;
     try{ await M.addUrl(url); $('urlInput').value=''; renderQueue(); toast('Добавлено'); }
     catch(e){ toast(e.message||String(e)); }
+  });
+
+  /* ================= СЛУЧАЙНЫЙ ТРЕК ================= */
+  $('btnRandom').addEventListener('click', async ()=>{
+    let pool = (M.getState().currentQueue || []).slice();
+    if(!pool.length) pool = searchResults.slice();
+    if(!pool.length){ toast('Нет треков — загрузи музыку'); return; }
+    const t = pool[Math.floor(Math.random()*pool.length)];
+    await M.playTrack(t, pool);
+    showTab('player');
+    toast('Случайный трек: '+(t.title||''));
   });
 
   /* ================= EQ ================= */
@@ -549,7 +630,7 @@
     const st = M.getState(); const eq = (st&&st.eq)||{};
     const gains = eqUiGainsFromState(eq);
     $('eqToggle').classList.toggle('on', !!eq.enabled);
-    $('eqToggle').textContent = eq.enabled ? 'Вкл' : 'Выкл';
+    $('eqToggle').textContent = eq.enabled ? 'ВКЛ' : 'ВЫКЛ';
     $('eqPresets').innerHTML = Object.keys(EQ_UI_PRESETS).map(k=>
       '<button class="eq-preset'+((eq.preset||'flat')===k?' active':'')+'" data-eqp="'+k+'">'+EQ_UI_PRESETS[k].name+'</button>'
     ).join('');
@@ -589,10 +670,12 @@
   $('eqToggle').addEventListener('click', ()=>{ const on = !M.getEQ().enabled; M.setEQ({enabled:on}); renderEq(); });
   $('eqReset').addEventListener('click', ()=>{ applyEqUiPreset('flat'); renderEq(); });
 
-  /* ================= themes ================= */
-  const THEME_KEY = 'fm3-theme';
+  /* ================= themes (Pulse / Sunset / Ice) ================= */
+  const THEME_KEY = 'fm4-theme';
+  const THEME_MIGRATE = { aurora:'pulse', ember:'sunset', mint:'ice' };
+  const THEMES = ['pulse','sunset','ice'];
   function applyTheme(name){
-    const n = ['aurora','ember','mint'].includes(name) ? name : 'aurora';
+    let n = THEMES.includes(name) ? name : 'pulse';
     document.documentElement.setAttribute('data-theme', n);
     document.querySelectorAll('.theme-dot').forEach(b=>b.classList.toggle('active', b.dataset.theme===n));
     try{ localStorage.setItem(THEME_KEY, n); }catch{}
@@ -600,7 +683,7 @@
   document.querySelectorAll('.theme-dot').forEach(b=>b.addEventListener('click', ()=>applyTheme(b.dataset.theme)));
 
   /* ================= state wiring ================= */
-  M.onState(()=>{ syncAll(); if(activeTab==='playlists') renderQueue(); if(activeTab==='search'){} });
+  M.onState(()=>{ syncAll(); if(activeTab==='playlists') renderQueue(); });
 
   // позиция/время обновляются даже без событий движка
   setInterval(()=>{
@@ -629,13 +712,22 @@
   }
 
   async function init(){
-    applyTheme((function(){ try{ return localStorage.getItem(THEME_KEY)||'aurora'; }catch{ return 'aurora'; } })());
+    let saved = null;
+    try{ saved = localStorage.getItem(THEME_KEY) || localStorage.getItem('fm3-theme') || null; }catch{}
+    applyTheme(THEME_MIGRATE[saved] || saved || 'pulse');
+    const vc = $('verChip');
+    if(vc){
+      const b = document.documentElement.getAttribute('data-build');
+      vc.textContent = b ? ('4.0 · b'+b) : '4.0';
+    }
     await refreshVkStatus();
     try{ await M.init(); }catch(e){ console.warn(e); }
     syncAll();
     renderPlaylists();
     startLyricLoop();
-    setTimeout(()=>{ if(document.documentElement.getAttribute('data-build')!=='7') toast('⚠ Не совпадает сборка интерфейса'); }, 800);
+    setTimeout(()=>{
+      if(document.documentElement.getAttribute('data-build')!=='8') toast('⚠ Не совпадает сборка интерфейса');
+    }, 800);
   }
   init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
 })();

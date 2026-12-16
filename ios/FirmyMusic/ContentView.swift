@@ -101,6 +101,14 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
           openExternal: function(url) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
           },
+          clipboardGet: function() {
+            return new Promise(function(resolve){
+              window.__firmyClipboardResolve = resolve;
+              try{ window.webkit.messageHandlers.native.postMessage({type:'clipboardGet'}); }
+              catch(e){ window.__firmyClipboardResolve = null; resolve(''); }
+              setTimeout(function(){ if(window.__firmyClipboardResolve===resolve){ window.__firmyClipboardResolve=null; resolve(''); } }, 8000);
+            });
+          },
           storageSet: function(key, value) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'storageSet', key:String(key), value:String(value)}); }catch(e){}
           }
@@ -227,6 +235,12 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                 var d = UserDefaults.standard.dictionary(forKey: "firmyStore") as? [String:String] ?? [:]
                 d[k] = v
                 UserDefaults.standard.set(d, forKey: "firmyStore")
+            }
+        case "clipboardGet":
+            let clip = UIPasteboard.general.string ?? ""
+            DispatchQueue.main.async {
+                let js = "if(window.__firmyClipboardResolve){try{window.__firmyClipboardResolve(\(self.jsonString(clip)));}catch(e){} window.__firmyClipboardResolve=null;}"
+                self.mainWebView?.evaluateJavaScript(js, completionHandler: nil)
             }
         case "fetch":
             handleFetch(body: body, to: sender)

@@ -216,8 +216,39 @@
   }
   async function verifyVK(){
     if(!settings.vkAccessToken) return {ok:false, error:'VK не подключён'};
-    try{ await vkRequest('audio.get', {count:1}); return {ok:true}; }
-    catch(e){ return {ok:false, error:e.message||String(e)}; }
+    try{
+      // account.get — работает у любого валидного токена (в отличие от audio.get,
+      // который VK может блокировать даже при рабочем аккаунте).
+      const resp = await vkRequest('account.get', {count:1});
+      const uid = Array.isArray(resp) && resp[0] ? resp[0].id : '';
+      if(uid && !settings.vkUserId){ settings.vkUserId = String(uid); saveSettings(); }
+      return {ok:true, userId:String(uid || settings.vkUserId || '')};
+    }catch(e){ return {ok:false, error:e.message||String(e)}; }
+  }
+
+  // Проверка токена БЕЗ сохранения: сначала валидация через account.get,
+  // и только потом запись в настройки — аккаунт не затирается мусором.
+  async function vkRequestTok(token, method, params={}){
+    const q = new URLSearchParams({ access_token:token, v:VK_VER,
+      ...Object.fromEntries(Object.entries(params).map(([k,v])=>[k,String(v??'')])) }).toString();
+    const data = await vkFetchJson(`${VK_API}/${method}?${q}`);
+    if(data?.error){
+      const code=Number(data.error.error_code);
+      const msg=data.error.error_msg||(`VK error ${code}`);
+      if(code===5) throw new Error('токен недействителен или истёк');
+      throw new Error(msg);
+    }
+    return data?.response;
+  }
+  async function checkToken(raw){
+    const t = extractVkToken(String(raw||'').trim());
+    if(!t) return {ok:false, error:'Не похоже на токен VK. Вставь ссылку целиком (с access_token) или сам токен.'};
+    if(t.length<20) return {ok:false, error:'Токен слишком короткий — скопируй его полностью.'};
+    try{
+      const resp = await vkRequestTok(t, 'account.get', {count:1});
+      const uid = Array.isArray(resp) && resp[0] ? resp[0].id : '';
+      return {ok:true, token:t, userId:String(uid||'')};
+    }catch(e){ return {ok:false, error:'Токен не прошёл проверку: '+(e.message||e)}; }
   }
 
   // ---- Playlists (localStorage) ----
@@ -345,15 +376,22 @@
   window.firmy = {
     getSettings, patchSettings, onSettingsChanged,
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
-    setVKCredentials, getVKStatus, loginVK, verifyVK,
+    setVKCredentials, getVKStatus, loginVK, verifyVK, checkToken,
     prepareMusicSource,
     listPlaylists, createPlaylist, renamePlaylist, deletePlaylist, duplicatePlaylist,
     addMusicTracks, removeMusicTrack, clearMusicPlaylist, reorderMusicTrack, shuffleMusicPlaylist,
     chooseMusicFiles, chooseMusicFolder, scanMusicFolder, chooseMusicPlaylistFile, importMusicPlaylist, exportMusicPlaylist,
     getLyrics, transcribeLyrics,
     updateMusicPlayerState, mediaCommand, onMusicPlayerCommand,
-    // stubs for compatibility
-    openExternal:(url)=>window.open(url,'_blank'),
+    // native: открывает Safari / буфер обмена через мост ContentView
+    openExternal:(url)=>{ try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:String(url||'')}); }catch(e){ try{ window.open(url,'_blank'); }catch{} } },
+    clipboardGet:()=>new Promise((resolve)=>{
+      try{
+        window.__firmyClipboardResolve = resolve;
+        window.webkit.messageHandlers.native.postMessage({type:'clipboardGet'});
+        setTimeout(()=>{ if(window.__firmyClipboardResolve===resolve){ window.__firmyClipboardResolve=null; resolve(''); } }, 8000);
+      }catch(e){ resolve(''); }
+    }),
     copyText:(t)=>navigator.clipboard?.writeText(String(t||'')),
   };
 
