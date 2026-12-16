@@ -109,14 +109,47 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         mainWebView = wv
 
-        if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "app") {
-            // Обновление поверх старого сохраняет контейнер — WebKit может отдать
-            // HTML/CSS/JS из кэша, и внутри останется старый интерфейс.
-            // Грузим file URL с запретом кэша (localStorage токена VK не трогаем).
+        if let url = WebPlayerModel.stampedWebIndex() {
+            // Уникальная папка с номером сборки: у каждой сборки свой file URL,
+            // поэтому WebKit физически не может отдать старый HTML/CSS/JS из кэша
+            // (при обновлении поверх старого приложения контейнер сохраняется).
+            let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+            wv.loadFileRequest(req, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "app") {
             let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             wv.loadFileRequest(req, allowingReadAccessTo: url.deletingLastPathComponent())
         }
         return wv
+    }
+
+    /// Copies bundle `app/` into `Application Support/web-<build>/` and returns
+    /// the stamped index.html URL. Fresh URL per build = no stale WebKit cache.
+    /// Falls back to nil (bundle load) if the copy fails.
+    private static func stampedWebIndex() -> URL? {
+        guard let bundleIndex = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "app") else { return nil }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        let fm = FileManager.default
+        guard let support = try? fm.url(for: .applicationSupportDirectory,
+                                        in: .userDomainMask,
+                                        appropriateFor: nil,
+                                        create: true) else { return nil }
+        let dir = support.appendingPathComponent("web-\(build)", isDirectory: true)
+        let destIndex = dir.appendingPathComponent("index.html")
+        if fm.fileExists(atPath: destIndex.path) { return destIndex }
+        // Drop folders of older builds to save space.
+        if let items = try? fm.contentsOfDirectory(at: support, includingPropertiesForKeys: nil) {
+            for u in items where u.lastPathComponent.hasPrefix("web-") && u.lastPathComponent != dir.lastPathComponent {
+                try? fm.removeItem(at: u)
+            }
+        }
+        let src = bundleIndex.deletingLastPathComponent()
+        do {
+            if fm.fileExists(atPath: dir.path) { try fm.removeItem(at: dir) }
+            try fm.copyItem(at: src, to: dir)
+        } catch {
+            return nil // fallback: load from bundle
+        }
+        return fm.fileExists(atPath: destIndex.path) ? destIndex : nil
     }
 
     func makeAuthWebView(url: URL) -> WKWebView {
