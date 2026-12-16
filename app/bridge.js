@@ -174,11 +174,15 @@
         return await Promise.race([p, timeout]);
       }catch(e){ return {ok:false, error:e.message||String(e)}; }
     }
-    // fallback: open and ask user to paste
+    // fallback: open and ask user to paste.
+    // ВАЖНО: нативный prompt() в WKWebView не работает — используем стеклянную
+    // модалку из ui.js (window.uiPrompt), если она есть; иначе обычный prompt (браузер).
     window.open(authUrl, '_blank');
-    const token = prompt('Войди в VK в открывшемся окне, затем скопируй access_token из адресной строки (после access_token= до &) и вставь сюда:');
+    const ask = (opts) => (window.uiPrompt ? window.uiPrompt(opts)
+      : Promise.resolve(prompt(opts.title, opts.value || '')));
+    const token = await ask({ title:'Войди в VK, скопируй ссылку с access_token и вставь её сюда', placeholder:'access_token=…', ok:'Вставить' });
     if(!token) return { ok:false, error:'Токен не введён' };
-    const userId = prompt('Вставь user_id (из адресной строки, после user_id=). Можно оставить пустым:') || '';
+    const userId = (await ask({ title:'user_id (необязательно)', placeholder:'user_id', ok:'OK' })) || '';
     settings.vkAccessToken = token.trim();
     settings.vkUserId = String(userId).trim();
     saveSettings();

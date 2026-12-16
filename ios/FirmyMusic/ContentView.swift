@@ -4,16 +4,72 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var model = WebPlayerModel()
+    @State private var showSplash = true
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             WebPlayerView(model: model)
                 .ignoresSafeArea(edges: .bottom)
+            if showSplash {
+                VersionSplash()
+                    .transition(.opacity)
+                    .zIndex(999)
+            }
+        }
+        .onAppear {
+            // Нативный сплэш виден ВСЕГДА, даже если WebView показывает что угодно.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
+                withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
+            }
         }
         .fullScreenCover(isPresented: $model.showAuth, onDismiss: { model.authFlowDismissed() }) {
             VKAuthView(model: model)
                 .preferredColorScheme(.dark)
+        }
+    }
+}
+
+/// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.1 (9)» — на телефоне
+/// старое приложение, никакой WebView тут ни при чём.
+struct VersionSplash: View {
+    private var shortVer: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+    private var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.02, green: 0.03, blue: 0.06),
+                                    Color(red: 0.04, green: 0.05, blue: 0.10)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.55, green: 0.64, blue: 1.0),
+                                                  Color(red: 0.37, green: 0.90, blue: 1.0)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 86, height: 86)
+                    .overlay(
+                        Image(systemName: "waveform")
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundColor(Color(red: 0.03, green: 0.03, blue: 0.06))
+                    )
+                    .shadow(color: Color(red: 0.37, green: 0.90, blue: 1.0).opacity(0.55), radius: 24)
+                Text("FirmyMusic")
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundColor(.white)
+                Text("\(shortVer) · build \(build)")
+                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Color(red: 0.37, green: 0.90, blue: 1.0))
+                Text("LIQUID GLASS")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(3)
+                    .foregroundColor(.white.opacity(0.45))
+            }
         }
     }
 }
@@ -34,6 +90,51 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private let kateUA = "KateMobileAndroid/56 lite-447 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)"
     private let vkAuthURL = "https://oauth.vk.com/authorize?client_id=2685278&display=mobile&redirect_uri=https://oauth.vk.com/blank.html&scope=audio,offline&response_type=token&v=5.131"
+
+    private static var didWipeOldWebData = false
+    private static var didReportBuildMismatch = false
+
+    override init() {
+        super.init()
+        WebPlayerModel.wipeOldWebData()
+    }
+
+    /// Удаляет всё, что может хранить старый интерфейс:
+    /// - папки Application Support/web-* (промежуточные копии старых сборок);
+    /// - дисковый/памятный кэш WebKit (не трогает localStorage с токеном VK).
+    private static func wipeOldWebData() {
+        guard !didWipeOldWebData else { return }
+        didWipeOldWebData = true
+        let fm = FileManager.default
+        if let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true),
+           let items = try? fm.contentsOfDirectory(at: support, includingPropertiesForKeys: nil) {
+            for u in items where u.lastPathComponent.hasPrefix("web-") {
+                try? fm.removeItem(at: u)
+            }
+        }
+        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
+                                  WKWebsiteDataTypeOfflineWebApplicationData,
+                                  WKWebsiteDataTypeSessionStorage]
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {}
+    }
+
+    /// Нативный алерт, если WebView отдал страницу не той сборки.
+    func reportBuildMismatch(have: String, want: String) {
+        guard !WebPlayerModel.didReportBuildMismatch else { return }
+        WebPlayerModel.didReportBuildMismatch = true
+        DispatchQueue.main.async {
+            guard let root = UIApplication.shared.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+            var top = root
+            while let presented = top.presentedViewController { top = presented }
+            let alert = UIAlertController(
+                title: "Старая версия интерфейса",
+                message: "Загружена страница сборки \(have.isEmpty ? "?" : have) вместо \(want). Это баг кэша старых версий. Нажми ОК, перезапусти приложение (свайп вверх и убери из фонов), а если повторится — удали приложение и переустанови свежий IPA.",
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            top.present(alert, animated: true)
+        }
+    }
 
     /// Native-driven page scan: works even if the injected user script fails.
     private static let pageScanJS = "(function(){try{return String(location.href||'')+'\\n'+String(document.body?(document.body.innerText||document.body.textContent||''):'');}catch(e){return String(location.href||'');}})()"
@@ -124,6 +225,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             var want = "\(build)";
             var have = document.documentElement.getAttribute('data-build') || '';
             if(have !== want){
+              try{ window.webkit.messageHandlers.native.postMessage({type:'buildMismatch', have:have, want:want}); }catch(e){}
               var d = document.createElement('div');
               d.textContent = '⚠ СТАРЫЙ КЭШ: страница сборки ' + (have||'?') + ' вместо ' + want + '. Удали приложение и переустанови.';
               d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#c62828;color:#fff;padding:26px 12px 10px;font:600 13px -apple-system,sans-serif;text-align:center';
@@ -251,6 +353,10 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         case "vkAuthError":
             let msg = body["message"] as? String ?? "Не удалось войти в VK"
             failAuth(msg)
+        case "buildMismatch":
+            let have = body["have"] as? String ?? ""
+            let want = body["want"] as? String ?? ""
+            reportBuildMismatch(have: have, want: want)
         default:
             break
         }

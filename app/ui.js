@@ -60,6 +60,65 @@
   }
   window.toast = toast;
 
+  /* ================= стеклянные модалки =================
+     ВАЖНО: нативные prompt()/confirm() в WKWebView НЕ работают (молча
+     возвращают null). Раньше это ломало «＋ НОВЫЙ» плейлист и удаление. */
+  function modalOpen(html){
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = html;
+    document.body.appendChild(back);
+    return back;
+  }
+  function uiPrompt(opts){
+    opts = opts || {};
+    return new Promise(resolve=>{
+      const back = modalOpen(
+        '<div class="modal-card">'+
+          '<div class="modal-title"></div>'+
+          '<input class="field modal-input" enterkeyhint="done">'+
+          '<div class="modal-btns">'+
+            '<button class="ghost-btn m-no">Отмена</button>'+
+            '<button class="solid-btn m-yes"></button>'+
+          '</div>'+
+        '</div>');
+      const input = back.querySelector('input');
+      back.querySelector('.modal-title').textContent = opts.title || '';
+      back.querySelector('.m-yes').textContent = opts.ok || 'OK';
+      input.placeholder = opts.placeholder || '';
+      input.value = opts.value || '';
+      const done = v => { back.remove(); resolve(v); };
+      back.querySelector('.m-no').addEventListener('click', ()=>done(null));
+      back.querySelector('.m-yes').addEventListener('click', ()=>done(input.value.trim() || null));
+      back.addEventListener('click', e=>{ if(e.target===back) done(null); });
+      input.addEventListener('keydown', e=>{ if(e.key==='Enter') done(input.value.trim() || null); });
+      setTimeout(()=>{ try{ input.focus(); input.select(); }catch{} }, 60);
+    });
+  }
+  function uiConfirm(opts){
+    opts = opts || {};
+    return new Promise(resolve=>{
+      const back = modalOpen(
+        '<div class="modal-card">'+
+          '<div class="modal-title"></div>'+
+          '<div class="modal-text"></div>'+
+          '<div class="modal-btns">'+
+            '<button class="ghost-btn m-no">Отмена</button>'+
+            '<button class="danger-btn m-yes"></button>'+
+          '</div>'+
+        '</div>');
+      back.querySelector('.modal-title').textContent = opts.title || '';
+      back.querySelector('.modal-text').textContent = opts.text || '';
+      back.querySelector('.m-yes').textContent = opts.ok || 'Удалить';
+      const done = v => { back.remove(); resolve(v); };
+      back.querySelector('.m-no').addEventListener('click', ()=>done(false));
+      back.querySelector('.m-yes').addEventListener('click', ()=>done(true));
+      back.addEventListener('click', e=>{ if(e.target===back) done(false); });
+    });
+  }
+  window.uiPrompt = uiPrompt;
+  window.uiConfirm = uiConfirm;
+
   /* ================= favorites ================= */
   const FAV_KEY = 'fm3-favorites';
   let favs = [];
@@ -254,8 +313,8 @@
     } else {
       if(cov.dataset.src){ cov.innerHTML = '<span class="art-note">♪</span>'; cov.dataset.src=''; }
       const g=$('nowGlow');
-      g.style.background = 'linear-gradient(135deg, rgba(198,255,46,.4), rgba(0,229,255,.25))';
-      g.style.opacity = '.55';
+      g.style.background = 'linear-gradient(135deg, rgba(139,164,255,.5), rgba(95,230,255,.32))';
+      g.style.opacity = '.6';
     }
 
     const playing = isPlaying(st);
@@ -272,8 +331,10 @@
     const sp=$('speedSelect'); if(sp) sp.value = String(st.speed||1);
 
     const volPct = Math.round((st.volume ?? 0.85)*100);
-    const vol=$('vol'); if(vol && document.activeElement!==vol) vol.value = volPct;
-    const vol2=$('volSet'); if(vol2 && document.activeElement!==vol2) vol2.value = volPct;
+    const vol=$('vol');
+    if(vol){ if(document.activeElement!==vol) vol.value = volPct; vol.style.setProperty('--seek-pct', volPct+'%'); }
+    const vol2=$('volSet');
+    if(vol2){ if(document.activeElement!==vol2) vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
 
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     $('timeCur').textContent = fmtMs(posMs);
@@ -363,12 +424,19 @@
   $('speedSelect').addEventListener('change', e=>M.setSpeed(Number(e.target.value)||1));
 
   function applyVolume(val){ M.setVolume(clamp(Number(val)||0, 0, 1)); }
-  $('vol').addEventListener('input', e=>applyVolume(Number(e.target.value)/100));
-  const volSet=$('volSet'); if(volSet) volSet.addEventListener('input', e=>applyVolume(Number(e.target.value)/100));
+  function fillRange(el){
+    if(!el) return;
+    const max = Number(el.max)||100;
+    el.style.setProperty('--seek-pct', (clamp(Number(el.value)||0,0,max)/max*100)+'%');
+  }
+  $('vol').addEventListener('input', e=>{ fillRange(e.target); applyVolume(Number(e.target.value)/100); });
+  const volSet=$('volSet');
+  if(volSet) volSet.addEventListener('input', e=>{ fillRange(e.target); applyVolume(Number(e.target.value)/100); });
 
   const seek = $('seek');
   seek.addEventListener('pointerdown', ()=>{ seek._dragging=true; });
   seek.addEventListener('pointerup', ()=>{ seek._dragging=false; M.seekPercent(Number(seek.value)/1000); });
+  seek.addEventListener('pointercancel', ()=>{ seek._dragging=false; });
   seek.addEventListener('change', ()=>{ seek._dragging=false; M.seekPercent(Number(seek.value)/1000); });
 
   $('btnWave').addEventListener('click', async ()=>{
@@ -386,14 +454,18 @@
   /* ================= search ================= */
   async function doSearch(){
     const q = $('searchInput').value.trim();
-    if(!q) return;
+    if(!q){ toast('Введи запрос'); return false; }
     lastListKind = 'search';
     $('searchList').innerHTML = '<div class="empty">Ищу…</div>';
     try{
       const res = await F.remoteMusicSearch(q, 'vk', 50, 0);
       searchResults = res.items || [];
       renderSearchResults(searchResults);
-    }catch(e){ $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>'; }
+      return true;
+    }catch(e){
+      $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>';
+      return false;
+    }
   }
   $('btnSearch').addEventListener('click', doSearch);
   $('searchInput').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
@@ -405,7 +477,11 @@
       const res = await fn();
       searchResults = (res && res.items) || res || [];
       renderSearchResults(searchResults);
-    }catch(e){ $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>'; }
+      return true;
+    }catch(e){
+      $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>';
+      return false;
+    }
   }
   $('btnMyTracks').addEventListener('click', ()=>loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Загружаю мои треки…'));
   $('btnRecs').addEventListener('click', ()=>loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Загружаю рекомендации…'));
@@ -422,13 +498,16 @@
     renderSearchResults(searchResults);
     if(!searchResults.length) toast('История пуста — послушай музыку');
   });
-  $('btnRefresh').addEventListener('click', ()=>{
-    if(lastListKind==='search') doSearch();
-    else if(lastListKind==='rec') loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Обновляю рекомендации…');
-    else if(lastListKind==='fav'){ searchResults=favs.slice(); renderSearchResults(searchResults); }
-    else if(lastListKind==='history'){ const h=(M.getListeningHistory&&M.getListeningHistory())||[]; searchResults=h.map(x=>x.track).filter(Boolean); renderSearchResults(searchResults); }
-    else loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Обновляю мои треки…');
-    toast('Обновлено');
+  $('btnRefresh').addEventListener('click', async ()=>{
+    let ok = false;
+    try{
+      if(lastListKind==='search') ok = await doSearch();
+      else if(lastListKind==='rec') ok = await loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Обновляю рекомендации…');
+      else if(lastListKind==='fav'){ searchResults=favs.slice(); renderSearchResults(searchResults); ok = true; }
+      else if(lastListKind==='history'){ const h=(M.getListeningHistory&&M.getListeningHistory())||[]; searchResults=h.map(x=>x.track).filter(Boolean); renderSearchResults(searchResults); ok = true; }
+      else ok = await loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Обновляю мои треки…');
+    }catch(e){ ok = false; }
+    toast(ok ? 'Обновлено' : 'Не удалось обновить');
   });
 
   function renderSearchResults(items){
@@ -493,9 +572,13 @@
       $('plList').querySelectorAll('[data-pldel]').forEach(btn=>{
         btn.addEventListener('click', async (e)=>{
           e.stopPropagation();
-          if(!confirm('Удалить плейлист?')) return;
-          await M.deletePlaylist(btn.getAttribute('data-pldel'));
+          const id = btn.getAttribute('data-pldel');
+          const p = (pls||[]).find(x=>String(x.id)===String(id));
+          const okc = await uiConfirm({ title:'Удалить плейлист?', text:(p&&p.name)||'', ok:'Удалить' });
+          if(!okc) return;
+          await M.deletePlaylist(id);
           renderPlaylists(); renderQueue();
+          toast('Плейлист удалён');
         });
       });
     }catch(e){ console.warn(e); }
@@ -540,7 +623,7 @@
   }
 
   $('btnNewPl').addEventListener('click', async ()=>{
-    const name = prompt('Название плейлиста', 'Новый плейлист');
+    const name = await uiPrompt({ title:'Новый плейлист', placeholder:'Название', value:'Новый плейлист', ok:'Создать' });
     if(!name) return;
     await M.createPlaylist(name);
     renderPlaylists();
@@ -718,7 +801,8 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      vc.textContent = b ? ('4.0 · b'+b) : '4.0';
+      const v = document.documentElement.getAttribute('data-version') || '4.1';
+      vc.textContent = b ? (v+' · b'+b) : v;
     }
     await refreshVkStatus();
     try{ await M.init(); }catch(e){ console.warn(e); }
@@ -726,7 +810,7 @@
     renderPlaylists();
     startLyricLoop();
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='8') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='9') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
   }
   init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
