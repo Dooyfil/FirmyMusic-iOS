@@ -113,8 +113,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                 try? fm.removeItem(at: u)
             }
         }
+        // Только кэши: НЕ трогаем localStorage/Cookies (там токен VK и сессии).
         let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
-                                  WKWebsiteDataTypeOfflineWebApplicationData,
                                   WKWebsiteDataTypeSessionStorage]
         WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {}
     }
