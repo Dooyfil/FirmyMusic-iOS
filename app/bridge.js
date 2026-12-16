@@ -10,8 +10,17 @@
     eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
     musicSource:'vk', musicShuffle:false, musicRepeat:'off',
   };
-  function loadJSON(key,fallback){ try{ const v=JSON.parse(localStorage.getItem(key)||''); return v ?? fallback; }catch{return fallback;} }
-  function saveJSON(key,val){ try{ localStorage.setItem(key, JSON.stringify(val)); }catch{} }
+  function loadJSON(key,fallback){
+    try{ const v=JSON.parse(localStorage.getItem(key)||''); return v ?? fallback; }catch{}
+    // Fallback: нативное зеркало (UserDefaults), если localStorage недоступен.
+    try{ const b=(window.__firmyNativeStore||{})[key]; if(b) return JSON.parse(b) ?? fallback; }catch{}
+    return fallback;
+  }
+  function saveJSON(key,val){
+    const s=JSON.stringify(val);
+    try{ localStorage.setItem(key,s); }catch{}
+    try{ if(window.FirmyMobileNative&&window.FirmyMobileNative.storageSet) window.FirmyMobileNative.storageSet(key,s); }catch{}
+  }
   let settings = { ...defaultSettings, ...loadJSON(LS_SETTINGS, {}) };
   function saveSettings(){ saveJSON(LS_SETTINGS, settings); emit('settings-changed', settings); }
 

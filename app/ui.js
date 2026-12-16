@@ -635,7 +635,7 @@
     syncAll();
     renderPlaylists();
     startLyricLoop();
-    setTimeout(()=>{ if(document.documentElement.getAttribute('data-build')!=='6') toast('⚠ Не совпадает сборка интерфейса'); }, 800);
+    setTimeout(()=>{ if(document.documentElement.getAttribute('data-build')!=='7') toast('⚠ Не совпадает сборка интерфейса'); }, 800);
   }
   init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
 })();

@@ -78,6 +78,11 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
   background:var(--card2); border:1px solid var(--line); font-size:13px; font-weight:600;
   backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); transition:.18s;
 }
+.ver-chip{
+  font-size:10px; font-weight:800; letter-spacing:.06em; color:var(--a2);
+  background:rgba(255,255,255,.08); border:1px solid var(--line);
+  padding:5px 9px; border-radius:9px; flex:0 0 auto;
+}
 .vk-pill:active{ transform:scale(.96); }
 .vk-pill.connected{ background:linear-gradient(135deg,var(--a1),var(--a2)); border-color:transparent; color:#fff; }
 .vk-dot{ width:7px; height:7px; border-radius:50%; background:var(--dimmer); }

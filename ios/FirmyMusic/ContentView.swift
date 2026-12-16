@@ -78,7 +78,13 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let ucc = WKUserContentController()
         ucc.add(self, name: "native")
+        // Зеркало настроек/токена VK из UserDefaults: страница читает его как
+        // fallback, если localStorage недоступен (страховка для loadHTMLString).
+        let nativeStore = UserDefaults.standard.dictionary(forKey: "firmyStore") as? [String:String] ?? [:]
+        let nativeStoreLit = (try? JSONSerialization.data(withJSONObject: nativeStore, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let shim = WKUserScript(source: """
+        window.__firmyNativeStore = \(nativeStoreLit);
         window.FirmyMobileNative = {
           openVKAuth: function(url) {
             return new Promise(function(resolve){ window.__firmyVkAuthResolve = resolve; window.webkit.messageHandlers.native.postMessage({type:'openVKAuth', url:url}); });
@@ -94,6 +100,9 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
           },
           openExternal: function(url) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
+          },
+          storageSet: function(key, value) {
+            try{ window.webkit.messageHandlers.native.postMessage({type:'storageSet', key:String(key), value:String(value)}); }catch(e){}
           }
         };
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -127,10 +136,15 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         mainWebView = wv
 
-        if let url = WebPlayerModel.stampedWebIndex() {
-            // Уникальная папка с номером сборки: у каждой сборки свой file URL,
-            // поэтому WebKit физически не может отдать старый HTML/CSS/JS из кэша
-            // (при обновлении поверх старого приложения контейнер сохраняется).
+        // 1) ПРЕФЕРЕТ: самодостаточный embedded.html (весь CSS/JS внутри файла).
+        //    loadHTMLString не делает НИ ОДНОГО file-запроса — WKWebView физически
+        //    не может отдать старые файлы из кэша. Это ломает причину бага
+        //    «версия новая, а интерфейс старый».
+        if let embedded = Bundle.main.url(forResource: "embedded", withExtension: "html", subdirectory: "app"),
+           let html = try? String(contentsOf: embedded, encoding: .utf8) {
+            wv.loadHTMLString(html, baseURL: embedded.deletingLastPathComponent())
+        } else if let url = WebPlayerModel.stampedWebIndex() {
+            // 2) Запасной вариант: файлы из папки с номером сборки.
             let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             wv.loadFileRequest(req, allowingReadAccessTo: url.deletingLastPathComponent())
         } else if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "app") {
@@ -208,6 +222,12 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
         case "openExternal":
             if let s = body["url"] as? String { openExternal(s) }
+        case "storageSet":
+            if let k = body["key"] as? String, let v = body["value"] as? String {
+                var d = UserDefaults.standard.dictionary(forKey: "firmyStore") as? [String:String] ?? [:]
+                d[k] = v
+                UserDefaults.standard.set(d, forKey: "firmyStore")
+            }
         case "fetch":
             handleFetch(body: body, to: sender)
         case "vkToken":
