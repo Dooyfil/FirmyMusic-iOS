@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-build="6" data-theme="aurora">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
@@ -13,169 +13,170 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="app" id="app">
-    <div class="orbs">
-      <i class="orb o1" id="glowA"></i>
-      <i class="orb o2" id="glowB"></i>
-      <i class="orb o3"></i>
-    </div>
-    <div class="grid-lines"></div>
-    <div class="noise"></div>
+  <div class="aurora">
+    <i class="beam b1"></i>
+    <i class="beam b2"></i>
+    <i class="beam b3"></i>
+  </div>
+  <div class="vignette"></div>
 
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark"><span>♫</span></div>
-        <div class="brand-text">
-          <div class="brand-name">Firmy<span class="brand-accent">Music</span></div>
-          <div class="brand-sub" id="vkStatusText">VK не подключён</div>
+  <div class="shell">
+
+    <!-- ================= HEADER ================= -->
+    <header class="head">
+      <div class="logo">
+        <span class="logo-mark">♪</span>
+        <div class="logo-txt">
+          <div class="logo-name">Firmy<span>Music</span></div>
+          <div class="logo-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <button class="vk-btn" id="btnVk">
+      <button class="vk-pill" id="btnVk">
         <span class="vk-dot"></span>
-        <span class="vk-btn-label" id="btnVkLabel">Войти через VK</span>
+        <span id="btnVkLabel">Войти</span>
       </button>
     </header>
 
-    <main class="main" id="main">
-      <!-- ============ PLAYER ============ -->
-      <section class="screen active" id="screen-player">
-        <div class="now-card">
+    <main class="stage">
+
+      <!-- ================= PLAYER ================= -->
+      <section class="view active" id="screen-player">
+        <div class="art" id="artBox">
+          <div class="art-frame" id="nowGlow"></div>
+          <div class="art-img" id="nowCover"><span class="art-note">♪</span></div>
           <canvas id="spectrum" class="spectrum"></canvas>
+          <button class="heart" id="btnLike" title="В избранное"><span id="likeIcon">♡</span></button>
+          <div class="art-kicker"><span class="pulse"></span> СЕЙЧАС ИГРАЕТ</div>
+        </div>
 
-          <div class="now-top">
-            <div class="now-cover-wrap">
-              <div class="cover-ring"></div>
-              <div class="now-glow" id="nowGlow"></div>
-              <div class="now-cover" id="nowCover"><div class="cover-fallback">♪</div></div>
-            </div>
-            <div class="now-meta">
-              <div class="now-kicker"><span class="live-dot"></span> СЕЙЧАС ИГРАЕТ</div>
-              <div class="now-title" id="nowTitle">Ничего не играет</div>
-              <div class="now-artist" id="nowArtist">Выбери трек или включи «Мою волну»</div>
-            </div>
-          </div>
+        <div class="meta">
+          <div class="meta-title" id="nowTitle">Ничего не играет</div>
+          <div class="meta-artist" id="nowArtist">Найди трек в поиске или включи «Мою волну»</div>
+        </div>
 
-          <div class="progress-wrap">
-            <input type="range" id="seek" class="seek" min="0" max="1000" value="0">
-            <div class="time-row">
-              <span id="timeCur">0:00</span>
-              <span id="timeDur">0:00</span>
-            </div>
-          </div>
+        <div class="scrub">
+          <input type="range" id="seek" min="0" max="1000" value="0">
+          <div class="scrub-times"><span id="timeCur">0:00</span><span id="timeDur">0:00</span></div>
+        </div>
 
-          <div class="controls">
-            <button class="ctl" id="btnShuffle" title="Перемешать"><span class="ctl-ico">⇄</span></button>
-            <button class="ctl" id="btnPrev" title="Назад"><span class="ctl-ico">⏮</span></button>
-            <button class="ctl play" id="btnPlay" title="Плей/Пауза">
-              <span class="play-ring"></span><span class="play-ring ring2"></span>
-              <span id="playIcon" class="play-ico">▶</span>
-            </button>
-            <button class="ctl" id="btnNext" title="Вперёд"><span class="ctl-ico">⏭</span></button>
-            <button class="ctl" id="btnRepeat" title="Повтор"><span class="ctl-ico" id="repeatIcon">↻</span></button>
-          </div>
+        <div class="pad">
+          <button class="rnd" id="btnShuffle" title="Перемешать"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+          <button class="rnd" id="btnPrev" title="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
+          <button class="play" id="btnPlay" title="Плей / Пауза"><span id="playIcon">▶</span></button>
+          <button class="rnd" id="btnNext" title="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
+          <button class="rnd" id="btnRepeat" title="Повтор"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg><em id="repeatIcon"></em></button>
+        </div>
 
-          <div class="sub-controls">
-            <button class="chip" id="btnEq"><span class="chip-ico">🎛</span>Эквалайзер</button>
-            <button class="chip" id="btnSpeed"><span class="chip-ico">⚡</span><span id="speedLabel">1x</span></button>
-            <button class="chip" id="btnWave"><span class="chip-ico">🌊</span>Моя волна</button>
-          </div>
+        <div class="chips" id="chipRow">
+          <button class="chip" id="btnEq"><b>EQ</b> Эквалайзер</button>
+          <button class="chip" id="btnSpeed"><b>×</b><span id="speedLabel">1x</span></button>
+          <button class="chip" id="btnWave"><b>≈</b> Моя волна</button>
+          <button class="chip" id="btnSleep"><b>☾</b><span id="sleepLabel">Сон</span></button>
+        </div>
 
-          <div class="lyrics-box">
-            <div class="lyrics-head">
-              <span class="lyrics-title">ТЕКСТ ПЕСНИ</span>
-              <span class="lyrics-status" id="lyricsStatus">—</span>
-            </div>
-            <div class="lyrics-line" id="lyricsLine">Включи трек, чтобы увидеть текст</div>
-            <div class="lyrics-next" id="lyricsNext"></div>
+        <div class="sleep-bar" id="sleepBar" hidden>
+          <span id="sleepInfo">Таймер сна: —</span>
+          <button id="btnSleepCancel">Отменить</button>
+        </div>
+
+        <div class="vol-row">
+          <span class="vol-ico">🔊</span>
+          <input type="range" id="vol" min="0" max="100" value="85">
+        </div>
+
+        <div class="lyrics">
+          <div class="lyrics-head">
+            <span>ТЕКСТ</span>
+            <span id="lyricsStatus">—</span>
           </div>
+          <div class="lyrics-main" id="lyricsLine">Включи трек — текст появится здесь</div>
+          <div class="lyrics-next" id="lyricsNext"></div>
         </div>
       </section>
 
-      <!-- ============ SEARCH ============ -->
-      <section class="screen" id="screen-search">
-        <div class="section-head">
-          <div class="section-kicker">VK MUSIC</div>
-          <h2>Поиск</h2>
-          <p>Музыка из твоего VK аккаунта</p>
+      <!-- ================= SEARCH ================= -->
+      <section class="view" id="screen-search">
+        <div class="v-head">
+          <div class="v-kicker">VK MUSIC</div>
+          <h1>Поиск</h1>
         </div>
 
-        <div class="search-bar">
-          <span class="search-ico">⌕</span>
-          <input id="searchInput" class="input" placeholder="Трек или артист" autocomplete="off">
-          <button class="go-btn" id="btnSearch">Найти</button>
+        <div class="find">
+          <input id="searchInput" placeholder="Трек или артист" autocomplete="off" enterkeyhint="search">
+          <button id="btnSearch">Найти</button>
         </div>
 
-        <div class="quick-row">
-          <button class="chip" id="btnMyTracks"><span class="chip-ico">♥</span>Мои треки</button>
-          <button class="chip" id="btnRecs"><span class="chip-ico">✨</span>Рекомендации</button>
+        <div class="chips sticky-chips">
+          <button class="chip" id="btnMyTracks"><b>♥</b> Мои треки</button>
+          <button class="chip" id="btnRecs"><b>✦</b> Рекомендации</button>
+          <button class="chip" id="btnFav"><b>★</b> Избранное</button>
         </div>
 
-        <div class="list" id="searchList"></div>
+        <div class="rows" id="searchList"></div>
       </section>
 
-      <!-- ============ PLAYLISTS ============ -->
-      <section class="screen" id="screen-playlists">
-        <div class="section-head row">
+      <!-- ================= LIBRARY ================= -->
+      <section class="view" id="screen-playlists">
+        <div class="v-head row">
           <div>
-            <div class="section-kicker">БИБЛИОТЕКА</div>
-            <h2>Плейлисты</h2>
+            <div class="v-kicker">БИБЛИОТЕКА</div>
+            <h1>Плейлисты</h1>
             <p id="plCount">0 плейлистов</p>
           </div>
-          <button class="pill-btn" id="btnNewPl">＋ Новый</button>
+          <button class="ghost-btn" id="btnNewPl">＋ Новый</button>
         </div>
-        <div class="list" id="plList"></div>
+        <div class="rows" id="plList"></div>
 
-        <div class="section-head row mt">
+        <div class="v-head row mt">
           <div>
-            <div class="section-kicker">ОЧЕРЕДЬ</div>
-            <h2 id="queueTitle">Очередь</h2>
+            <div class="v-kicker">ОЧЕРЕДЬ</div>
+            <h1 id="queueTitle">Очередь</h1>
             <p id="queueMeta">Пусто</p>
           </div>
-          <button class="pill-btn ghost" id="btnAddFile">＋ Файл</button>
+          <button class="ghost-btn" id="btnAddFile">＋ Файл</button>
         </div>
-        <div class="list" id="queueList"></div>
+        <div class="rows" id="queueList"></div>
       </section>
 
-      <!-- ============ SETTINGS ============ -->
-      <section class="screen" id="screen-settings">
-        <div class="section-head">
-          <div class="section-kicker">НАСТРОЙКИ</div>
-          <h2>Настройки</h2>
-          <p>Плеер для iPhone 12 mini</p>
+      <!-- ================= SETTINGS ================= -->
+      <section class="view" id="screen-settings">
+        <div class="v-head">
+          <div class="v-kicker">НАСТРОЙКИ</div>
+          <h1>Настройки</h1>
         </div>
 
-        <div class="group-label">АККАУНТ</div>
-        <div class="group">
-          <div class="row-item">
-            <span class="set-ico ico-vk">VK</span>
-            <div class="set-txt">
-              <div class="set-title">VK аккаунт</div>
-              <div class="set-sub" id="vkStatusFull">Не подключён</div>
+        <div class="sec-label">АККАУНТ</div>
+        <div class="card">
+          <div class="line">
+            <span class="badge b-vk">VK</span>
+            <div class="line-txt">
+              <div class="line-t">VK аккаунт</div>
+              <div class="line-s" id="vkStatusFull">Не подключён</div>
             </div>
-            <button class="pill-btn" id="btnVk2"><span id="btnVk2Label">Войти</span></button>
+            <button class="ghost-btn" id="btnVk2"><span id="btnVk2Label">Войти</span></button>
           </div>
-          <div class="row-item stacked">
-            <div class="set-txt">
-              <div class="set-title">Токен вручную</div>
-              <div class="set-sub">Запасной способ, если авто-вход не сработал</div>
+          <div class="line col">
+            <div class="line-txt">
+              <div class="line-t">Токен вручную</div>
+              <div class="line-s">Запасной способ, если авто-вход не сработал</div>
             </div>
-            <textarea id="tokenInput" class="input textarea" placeholder="Вставь access_token или полную ссылку"></textarea>
-            <div class="row gap8">
-              <button class="pill-btn fill" id="btnSaveToken">Сохранить токен</button>
-              <button class="pill-btn danger" id="btnLogout">Выйти</button>
+            <textarea id="tokenInput" class="field area" placeholder="access_token или полная ссылка"></textarea>
+            <div class="btn-row">
+              <button class="solid-btn" id="btnSaveToken">Сохранить токен</button>
+              <button class="danger-btn" id="btnLogout">Выйти</button>
             </div>
           </div>
         </div>
 
-        <div class="group-label">ЗВУК</div>
-        <div class="group">
-          <div class="row-item">
-            <span class="set-ico ico-speed">»</span>
-            <div class="set-txt">
-              <div class="set-title">Скорость</div>
-              <div class="set-sub">Скорость воспроизведения</div>
+        <div class="sec-label">ЗВУК</div>
+        <div class="card">
+          <div class="line">
+            <span class="badge">»</span>
+            <div class="line-txt">
+              <div class="line-t">Скорость</div>
+              <div class="line-s">Скорость воспроизведения</div>
             </div>
-            <select id="speedSelect" class="input select">
+            <select id="speedSelect" class="field sel">
               <option value="0.75">0.75x</option>
               <option value="1" selected>1x</option>
               <option value="1.25">1.25x</option>
@@ -183,66 +184,91 @@
               <option value="2">2x</option>
             </select>
           </div>
-          <div class="row-item">
-            <span class="set-ico ico-vol">♪</span>
-            <div class="set-txt">
-              <div class="set-title">Громкость</div>
-              <div class="set-sub">Общая громкость</div>
+          <div class="line">
+            <span class="badge">♪</span>
+            <div class="line-txt">
+              <div class="line-t">Громкость</div>
+              <div class="line-s">Общая громкость плеера</div>
             </div>
-            <input id="vol" type="range" min="0" max="100" value="85" class="seek vol">
+            <input id="volSet" type="range" min="0" max="100" value="85" class="mini-range">
           </div>
         </div>
 
-        <div class="group-label">ИСТОЧНИКИ</div>
-        <div class="group">
-          <div class="row-item stacked">
-            <div class="set-txt">
-              <div class="set-title">Добавить по ссылке</div>
-              <div class="set-sub">Прямая ссылка на аудио</div>
+        <div class="sec-label">ОФОРМЛЕНИЕ</div>
+        <div class="card">
+          <div class="line col">
+            <div class="line-txt">
+              <div class="line-t">Тема</div>
+              <div class="line-s">Цвет интерфейса</div>
             </div>
-            <div class="row gap8">
-              <input id="urlInput" class="input" placeholder="https://...">
-              <button class="pill-btn" id="btnAddUrl">Добавить</button>
+            <div class="themes">
+              <button class="theme-dot t-aurora active" data-theme="aurora" title="Aurora"><span></span>Aurora</button>
+              <button class="theme-dot t-ember" data-theme="ember" title="Ember"><span></span>Ember</button>
+              <button class="theme-dot t-mint" data-theme="mint" title="Mint"><span></span>Mint</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">ИСТОЧНИКИ</div>
+        <div class="card">
+          <div class="line col">
+            <div class="line-txt">
+              <div class="line-t">Добавить по ссылке</div>
+              <div class="line-s">Прямая ссылка на аудио</div>
+            </div>
+            <div class="btn-row">
+              <input id="urlInput" class="field" placeholder="https://...">
+              <button class="solid-btn" id="btnAddUrl">Добавить</button>
             </div>
           </div>
         </div>
 
         <div class="about">
-          <div class="about-logo">♫</div>
-          <div class="about-name">FirmyMusic 2.1.2</div>
-          <div class="about-sub">Мобильная версия плеера FirmyPower. Neo Glass edition.</div>
+          <div class="about-logo">♪</div>
+          <div class="about-name">FirmyMusic 3.0</div>
+          <div class="about-sub">Aurora edition · сборка 6</div>
+          <div class="about-sub dim">Мобильная версия плеера FirmyPower</div>
         </div>
       </section>
+
     </main>
 
-    <nav class="tabs">
-      <div class="tab-indicator" id="tabIndicator"></div>
-      <button class="tab active" data-tab="player"><span class="tab-ico">▶</span><span class="tab-label">Плеер</span></button>
-      <button class="tab" data-tab="search"><span class="tab-ico">⌕</span><span class="tab-label">Поиск</span></button>
-      <button class="tab" data-tab="playlists"><span class="tab-ico">≡</span><span class="tab-label">Плейлисты</span></button>
-      <button class="tab" data-tab="settings"><span class="tab-ico">⚙</span><span class="tab-label">Настройки</span></button>
+    <!-- ================= TAB BAR ================= -->
+    <nav class="dock">
+      <button class="dock-btn active" data-tab="player">
+        <svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg><span>Плеер</span>
+      </button>
+      <button class="dock-btn" data-tab="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Поиск</span>
+      </button>
+      <button class="dock-btn" data-tab="playlists">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Медиа</span>
+      </button>
+      <button class="dock-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1 1.55V21a2 2 0 11-4 0v-.09A1.7 1.7 0 008.4 19.3a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004.04 15a1.7 1.7 0 00-1.55-1H2a2 2 0 110-4h.09A1.7 1.7 0 003.64 8.9a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 008 4.54 1.7 1.7 0 009 3V3a2 2 0 114 0v.09a1.7 1.7 0 001 1.55 1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0019.46 9v.09a1.7 1.7 0 001.55 1H21a2 2 0 110 4h-.09a1.7 1.7 0 00-1.51 1z"/></svg><span>Ещё</span>
+      </button>
     </nav>
   </div>
 
-  <!-- EQ Sheet -->
-  <div class="eq-backdrop" id="eqBackdrop" style="display:none">
-    <div class="eq-modal">
-      <div class="grab"></div>
-      <div class="eq-head">
+  <!-- ================= EQ SHEET ================= -->
+  <div class="sheet" id="eqBackdrop" hidden>
+    <div class="sheet-card">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
         <div>
-          <div class="section-kicker">ЗВУК</div>
-          <div class="eq-title">Эквалайзер</div>
+          <div class="v-kicker">ЗВУК</div>
+          <div class="sheet-title">Эквалайзер</div>
         </div>
-        <div class="eq-head-right">
-          <button class="eq-switch on" id="eqToggle">Вкл</button>
-          <button class="eq-close" id="eqClose">×</button>
+        <div class="sheet-head-r">
+          <button class="toggle on" id="eqToggle">Вкл</button>
+          <button class="sheet-x" id="eqClose">×</button>
         </div>
       </div>
       <div class="eq-presets" id="eqPresets"></div>
       <div class="eq-graph" id="eqGraph"></div>
-      <div class="eq-foot">
-        <span class="eq-preset-name" id="eqPresetName">Свой</span>
-        <button class="pill-btn ghost" id="eqReset">Сбросить</button>
+      <div class="sheet-foot">
+        <span id="eqPresetName">Свой</span>
+        <button class="ghost-btn" id="eqReset">Сбросить</button>
       </div>
     </div>
   </div>

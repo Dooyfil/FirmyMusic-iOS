@@ -98,6 +98,24 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         };
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         ucc.addUserScript(shim)
+        // Диагностика старого кэша: сверяем data-build страницы с номером сборки.
+        // Если не совпадает — красный баннер прямо в WebView (значит, отданы старые файлы).
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let buildCheck = WKUserScript(source: """
+        document.addEventListener('DOMContentLoaded', function(){
+          try{
+            var want = "\(build)";
+            var have = document.documentElement.getAttribute('data-build') || '';
+            if(have !== want){
+              var d = document.createElement('div');
+              d.textContent = '⚠ СТАРЫЙ КЭШ: страница сборки ' + (have||'?') + ' вместо ' + want + '. Удали приложение и переустанови.';
+              d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#c62828;color:#fff;padding:26px 12px 10px;font:600 13px -apple-system,sans-serif;text-align:center';
+              document.documentElement.appendChild(d);
+            }
+          }catch(e){}
+        });
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        ucc.addUserScript(buildCheck)
         config.userContentController = ucc
 
         let wv = WKWebView(frame: .zero, configuration: config)
