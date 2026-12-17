@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="9" data-version="4.1" data-theme="pulse">
+<html lang="ru" data-build="10" data-version="4.2" data-theme="pulse">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
@@ -28,7 +28,7 @@
           <div class="logo-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <span class="ver-chip" id="verChip">4.1</span>
+      <span class="ver-chip" id="verChip">4.2</span>
       <button class="vk-pill" id="btnVk">
         <span class="vk-dot"></span>
         <span id="btnVkLabel">Вход</span>
@@ -47,52 +47,56 @@
 
       <!-- ================= PLAYER ================= -->
       <section class="view active" id="screen-player">
-        <div class="hero">
-          <div class="art">
-            <div class="art-frame" id="nowGlow"></div>
-            <div class="art-img" id="nowCover"><span class="art-note">♪</span></div>
-            <canvas id="spectrum" class="spectrum"></canvas>
-            <button class="heart" id="btnLike" title="В избранное"><span id="likeIcon">♡</span></button>
+        <div class="p-hero">
+          <div class="art-wrap">
+            <i class="art-halo" aria-hidden="true"></i>
+            <div class="art">
+              <div class="art-frame" id="nowGlow"></div>
+              <div class="art-img" id="nowCover"><span class="art-note">♪</span></div>
+              <canvas id="spectrum" class="spectrum"></canvas>
+              <button class="heart" id="btnLike" title="В избранное"><span id="likeIcon">♡</span></button>
+              <i class="art-sheen" aria-hidden="true"></i>
+            </div>
           </div>
-          <div class="side">
-            <div class="kicker"><span class="pulse"></span> СЕЙЧАС ИГРАЕТ</div>
-            <div class="meta-title" id="nowTitle">Ничего не играет</div>
-            <div class="meta-artist" id="nowArtist">Найди трек в поиске</div>
-            <div class="big-time"><span id="timeCur">0:00</span><i>/</i><span id="timeDur">0:00</span></div>
-            <div class="tag-row">
+
+          <div class="p-meta">
+            <div class="kicker">
+              <span class="pulse"></span>
+              <span class="k-txt">СЕЙЧАС ИГРАЕТ</span>
               <span class="tag" id="tagState">STOP</span>
               <span class="tag" id="tagSrc">VK</span>
             </div>
+            <div class="meta-title" id="nowTitle">Ничего не играет</div>
+            <div class="meta-artist" id="nowArtist">Найди трек в поиске</div>
           </div>
-        </div>
 
-        <div class="scrub">
-          <input type="range" id="seek" min="0" max="1000" value="0">
-        </div>
+          <div class="p-progress">
+            <span id="timeCur">0:00</span>
+            <div class="scrub">
+              <input type="range" id="seek" min="0" max="1000" value="0">
+            </div>
+            <span id="timeDur">0:00</span>
+          </div>
 
-        <div class="pad">
-          <button class="sq" id="btnShuffle" title="Перемешать"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
-          <button class="sq" id="btnPrev" title="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
-          <button class="play" id="btnPlay" title="Плей / Пауза"><span id="playIcon">▶</span></button>
-          <button class="sq" id="btnNext" title="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
-          <button class="sq" id="btnRepeat" title="Повтор"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg><em id="repeatIcon"></em></button>
-        </div>
+          <div class="pad">
+            <button class="sq" id="btnShuffle" title="Перемешать"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+            <button class="sq" id="btnPrev" title="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
+            <button class="play" id="btnPlay" title="Плей / Пауза"><span id="playIcon">▶</span><i class="play-ring"></i></button>
+            <button class="sq" id="btnNext" title="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
+            <button class="sq" id="btnRepeat" title="Повтор"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg><em id="repeatIcon"></em></button>
+          </div>
 
-        <div class="chips">
-          <button class="chip" id="btnEq"><b>EQ</b> ЭКВАЛАЙЗЕР</button>
-          <button class="chip" id="btnSpeed"><b>×</b><span id="speedLabel">1x</span></button>
-          <button class="chip" id="btnWave"><b>≈</b> МОЯ ВОЛНА</button>
-          <button class="chip" id="btnSleep"><b>☾</b><span id="sleepLabel">СОН</span></button>
-        </div>
+          <div class="chips p-chips">
+            <button class="chip" id="btnEq"><b>EQ</b> ЭКВАЛАЙЗЕР</button>
+            <button class="chip" id="btnSpeed"><b>×</b><span id="speedLabel">1x</span></button>
+            <button class="chip" id="btnWave"><b>≈</b> МОЯ ВОЛНА</button>
+            <button class="chip" id="btnSleep"><b>☾</b><span id="sleepLabel">СОН</span></button>
+          </div>
 
-        <div class="sleep-bar" id="sleepBar" hidden>
-          <span id="sleepInfo">Таймер сна: —</span>
-          <button id="btnSleepCancel">Отмена</button>
-        </div>
-
-        <div class="vol-row">
-          <span class="vol-ico">VOL</span>
-          <input type="range" id="vol" min="0" max="100" value="85">
+          <div class="sleep-bar" id="sleepBar" hidden>
+            <span id="sleepInfo">Таймер сна: —</span>
+            <button id="btnSleepCancel">Отмена</button>
+          </div>
         </div>
 
         <div class="lyrics">
@@ -102,6 +106,11 @@
           </div>
           <div class="lyrics-main" id="lyricsLine">Включи трек — текст появится здесь</div>
           <div class="lyrics-next" id="lyricsNext"></div>
+        </div>
+
+        <div class="vol-row">
+          <span class="vol-ico">VOL</span>
+          <input type="range" id="vol" min="0" max="100" value="85">
         </div>
       </section>
 
@@ -252,7 +261,7 @@
 
         <div class="about">
           <div class="about-logo">▮▮</div>
-          <div class="about-name">FirmyMusic 4.1</div>
+          <div class="about-name">FirmyMusic 4.2</div>
           <div class="about-sub">LIQUID GLASS · BUILD 9</div>
           <div class="about-sub dim">Мобильная версия плеера FirmyPower</div>
         </div>

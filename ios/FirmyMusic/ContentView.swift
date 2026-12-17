@@ -22,6 +22,18 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
                 withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
             }
+            // Если прошлый запуск упал — показываем причину (диагностика вылетов).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                guard let top = WebPlayerModel.topViewController(),
+                      top.presentedViewController == nil,
+                      let note = CrashForensics.consumeNote() else { return }
+                let alert = UIAlertController(
+                    title: "Приложение аварийно завершилось в прошлый раз",
+                    message: note,
+                    preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Спасибо, отправлю разработчику", style: .default))
+                top.present(alert, animated: true)
+            }
         }
         .fullScreenCover(isPresented: $model.showAuth, onDismiss: { model.authFlowDismissed() }) {
             VKAuthView(model: model)
@@ -65,9 +77,9 @@ struct VersionSplash: View {
                 Text("\(shortVer) · build \(build)")
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .foregroundColor(Color(red: 0.37, green: 0.90, blue: 1.0))
-                Text("LIQUID GLASS")
+                // Разрядка вручную: .tracking() — iOS 16+, а таргет 15.0.
+                Text("L I Q U I D   G L A S S")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .tracking(3)
                     .foregroundColor(.white.opacity(0.45))
             }
         }
@@ -124,9 +136,9 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard !WebPlayerModel.didReportBuildMismatch else { return }
         WebPlayerModel.didReportBuildMismatch = true
         DispatchQueue.main.async {
-            guard let root = UIApplication.shared.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-            var top = root
-            while let presented = top.presentedViewController { top = presented }
+            guard let top = WebPlayerModel.topViewController(),
+                  top.viewIfLoaded?.window != nil,
+                  !top.isBeingPresented, !top.isBeingDismissed else { return }
             let alert = UIAlertController(
                 title: "Старая версия интерфейса",
                 message: "Загружена страница сборки \(have.isEmpty ? "?" : have) вместо \(want). Это баг кэша старых версий. Нажми ОК, перезапусти приложение (свайп вверх и убери из фонов), а если повторится — удали приложение и переустанови свежий IPA.",
@@ -136,8 +148,22 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
+    /// Верхний present-контроллер через сцены (устойчиво к iOS 15+).
+    static func topViewController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })
+            ?? UIApplication.shared.windows.first(where: { $0.isKeyWindow })
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
     /// Native-driven page scan: works even if the injected user script fails.
-    private static let pageScanJS = "(function(){try{return String(location.href||'')+'\\n'+String(document.body?(document.body.innerText||document.body.textContent||''):'');}catch(e){return String(location.href||'');}})()"
+    /// Текст ограничен 60k символов: regex по гигантскому body на главном
+    /// потоке каждые 0.7с — реальный риск подвески/убийства процесса.
+    private static let pageScanJS = "(function(){try{var t=String(document.body?(document.body.innerText||document.body.textContent||''):'');if(t.length>60000)t=t.slice(0,60000);return String(location.href||'')+'\\n'+t;}catch(e){return String(location.href||'');}})()"
 
     /// Injected into the auth webview: fast token capture from URL or visible text.
     private let authPoller = """
@@ -329,6 +355,12 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                     self.showAuth = true
                     self.startAuthTimers()
                 }
+            } else {
+                // Ссылка битая: иначе JS-промис loginVK никогда не вернётся
+                // и кнопка входа останется заблокированной навсегда.
+                DispatchQueue.main.async {
+                    self.resolvePendingAuth(ok: false, error: "Некорректная ссылка авторизации VK")
+                }
             }
         case "openExternal":
             if let s = body["url"] as? String { openExternal(s) }
@@ -391,7 +423,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Native-driven scan every 0.7s: catches the token even if the user script
         // was not injected or navigation delegates never fire.
         let t = Timer(timeInterval: 0.7, repeats: true) { [weak self] _ in
-            guard let self = self, let wv = self.authWebView else { return }
+            guard let self = self, let wv = self.authWebView,
+                  self.showAuth, !self.authResolved else { return }
             wv.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in
                 if let s = result as? String { _ = self.extractAndCapture(urlStr: s) }
             }
@@ -447,7 +480,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func handleFetch(body: [String: Any], to webView: WKWebView?) {
         let id = body["id"] as? String ?? ""
-        guard let urlStr = body["url"] as? String, let url = URL(string: urlStr) else {
+        guard let urlStr = body["url"] as? String, let url = URL(string: urlStr),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             sendFetch(id: id, ok: false, error: "Некорректный URL", to: webView)
             return
         }
@@ -463,22 +497,25 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             if let bodyStr = options["body"] as? String { req.httpBody = bodyStr.data(using: .utf8) }
         }
-        let task = URLSession.shared.dataTask(with: req) { data, response, error in
-            if let error = error {
-                let ns = error as NSError
-                let msg = (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut)
-                    ? "VK не ответил (таймаут)"
-                    : (error.localizedDescription)
-                self.sendFetch(id: id, ok: false, error: msg, to: webView)
-                return
+        let task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            autoreleasepool {
+                guard let self = self else { return }
+                if let error = error {
+                    let ns = error as NSError
+                    let msg = (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut)
+                        ? "VK не ответил (таймаут)"
+                        : (error.localizedDescription)
+                    self.sendFetch(id: id, ok: false, error: msg, to: webView)
+                    return
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let text = String(data: data ?? Data(), encoding: .utf8) ?? ""
+                if text.isEmpty && status >= 400 {
+                    self.sendFetch(id: id, ok: false, error: "HTTP \(status)", to: webView)
+                    return
+                }
+                self.sendFetch(id: id, ok: true, status: status, text: text, to: webView)
             }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let text = String(data: data ?? Data(), encoding: .utf8) ?? ""
-            if text.isEmpty && status >= 400 {
-                self.sendFetch(id: id, ok: false, error: "HTTP \(status)", to: webView)
-                return
-            }
-            self.sendFetch(id: id, ok: true, status: status, text: text, to: webView)
         }
         task.resume()
     }
@@ -492,6 +529,76 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let js = "window.__firmyResolveFetch && window.__firmyResolveFetch(\(jsonString(id)), \(json));"
         DispatchQueue.main.async {
             (webView ?? self.mainWebView)?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    // MARK: - WKUIDelegate: нативные JS-диалоги
+
+    // ВАЖНО: без этих методов alert()/confirm()/prompt() в WKWebView молча
+    // возвращают null — это ломало вход по токену и диалоги плейлистов.
+    // Теперь они показываются нативно и работают по-настоящему.
+    // completionHandler ВЫЗЫВАЕТСЯ РОВНО ОДИН РАЗ в каждой ветке.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            guard let top = WebPlayerModel.topViewController(),
+                  top.viewIfLoaded?.window != nil, !top.isBeingPresented, !top.isBeingDismissed else {
+                completionHandler(); return
+            }
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+            top.present(alert, animated: true)
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async {
+            guard let top = WebPlayerModel.topViewController(),
+                  top.viewIfLoaded?.window != nil, !top.isBeingPresented, !top.isBeingDismissed else {
+                completionHandler(false); return
+            }
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+            top.present(alert, animated: true)
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        DispatchQueue.main.async {
+            guard let top = WebPlayerModel.topViewController(),
+                  top.viewIfLoaded?.window != nil, !top.isBeingPresented, !top.isBeingDismissed else {
+                completionHandler(nil); return
+            }
+            let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+            alert.addTextField { tf in tf.text = defaultText }
+            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(nil) })
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+                completionHandler(alert?.textFields?.first?.text)
+            })
+            top.present(alert, animated: true)
+        }
+    }
+
+    /// window.open() в WKWebView: создаём окно НЕ будем (возвращаем nil) —
+    /// явное поведение вместо угадывания со стороны WebKit.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        return nil
+    }
+
+    /// Процесс страницы умер (WebKit) — перезагружаем главный экран,
+    /// иначе приложение остаётся с «мёртвым» WebView и выглядит как вылет.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === mainWebView else { return }
+        if let embedded = Bundle.main.url(forResource: "embedded", withExtension: "html", subdirectory: "app"),
+           let html = try? String(contentsOf: embedded, encoding: .utf8) {
+            webView.loadHTMLString(html, baseURL: embedded.deletingLastPathComponent())
+        } else if let url = WebPlayerModel.stampedWebIndex() {
+            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         }
     }
 

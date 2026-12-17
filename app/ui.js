@@ -222,10 +222,11 @@
   async function doLogin(){
     const btn = $('btnVk');
     const btn2 = $('btnVk2');
+    const label = $('btnVkLabel');
+    const prev = label ? label.textContent : '';
     if(btn) btn.disabled = true;
     if(btn2) btn2.disabled = true;
-    const prev = $('btnVkLabel').textContent;
-    $('btnVkLabel').textContent = 'Открываю VK…';
+    if(label) label.textContent = 'Открываю VK…';
     try{
       const r = await F.loginVK();
       if(r && r.ok){
@@ -235,12 +236,14 @@
         else { toast(v && v.error ? ('⚠ '+v.error) : 'VK подключён'); await autoLoadMusic(); }
       }
       else if(r && r.error) toast(r.error);
-      await refreshVkStatus();
-    }catch(e){ toast(e.message||String(e)); }
-    $('btnVkLabel').textContent = prev;
-    await refreshVkStatus();
-    if(btn) btn.disabled = false;
-    if(btn2) btn2.disabled = false;
+    }catch(e){ try{ toast((e && e.message) || String(e)); }catch{} }
+    finally{
+      // Кнопки и подпись ВСЕГДА возвращаются — иначе вход «умирает» навсегда.
+      if(label) label.textContent = prev;
+      try{ await refreshVkStatus(); }catch{}
+      if(btn) btn.disabled = false;
+      if(btn2) btn2.disabled = false;
+    }
   }
   $('btnVk').addEventListener('click', doLogin);
   $('btnVk2').addEventListener('click', doLogin);
@@ -269,16 +272,18 @@
   // Способ 3 — токен вручную. ВАЖНО: checkToken валидирует через account.get
   // ДО записи в настройки — мусорный токен не затирает аккаунт.
   async function saveTokenFlow(){
-    const raw = $('tokenInput').value.trim();
-    if(!raw) return toast('Вставь токен или ссылку');
-    const chk = await F.checkToken(raw);
-    if(!chk || !chk.ok) return toast('⚠ ' + ((chk && chk.error) || 'Токен не прошёл проверку'));
-    const r = await F.setVKCredentials(chk.token, chk.userId || '');
-    if(r && r.ok===false) return toast(r.error||'Не удалось сохранить токен');
-    $('tokenInput').value = '';
-    await refreshVkStatus();
-    toast('Токен сохранён ✓ (id: '+(chk.userId||'—')+')');
-    await autoLoadMusic();
+    try{
+      const raw = $('tokenInput').value.trim();
+      if(!raw) return toast('Вставь токен или ссылку');
+      const chk = await F.checkToken(raw);
+      if(!chk || !chk.ok) return toast('⚠ ' + ((chk && chk.error) || 'Токен не прошёл проверку'));
+      const r = await F.setVKCredentials(chk.token, chk.userId || '');
+      if(r && r.ok===false) return toast(r.error||'Не удалось сохранить токен');
+      $('tokenInput').value = '';
+      await refreshVkStatus();
+      toast('Токен сохранён ✓ (id: '+(chk.userId||'—')+')');
+      await autoLoadMusic();
+    }catch(e){ toast('⚠ ' + ((e && e.message) || e)); }
   }
   $('btnSaveToken').addEventListener('click', saveTokenFlow);
   $('btnLogout').addEventListener('click', async ()=>{
@@ -321,6 +326,7 @@
     const stopped = !t;
     $('playIcon').textContent = playing ? '⏸' : '▶';
     $('btnPlay').classList.toggle('is-playing', playing);
+    const scr = $('screen-player'); if(scr) scr.classList.toggle('is-playing', playing);
     $('tagState').textContent = stopped ? 'STOP' : (playing ? 'PLAY' : 'PAUSE');
     $('tagState').classList.toggle('live', playing);
     $('tagSrc').textContent = srcTag(t);
@@ -810,7 +816,7 @@
     renderPlaylists();
     startLyricLoop();
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='9') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='10') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
   }
   init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
