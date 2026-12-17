@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.4 (12)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.5 (13)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -227,6 +227,23 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
               catch(e){ delete window.__firmyFetch[id]; reject(e); }
             });
           },
+          // Лечение implicit-токена VK: Google checkin → FCM receipt → auth.refreshToken.
+          // Возвращает {ok, token, log} или {ok:false, step, error}.
+          vkBless: function(token) {
+            return new Promise(function(resolve){
+              var id = 'b' + Math.random().toString(36).slice(2) + Date.now();
+              window.__firmyBless = window.__firmyBless || {};
+              window.__firmyBless[id] = resolve;
+              try{ window.webkit.messageHandlers.native.postMessage({type:'vkBless', token:String(token||''), rid:id}); }
+              catch(e){ delete window.__firmyBless[id]; resolve({ok:false, step:'мост', error:String(e)}); }
+              setTimeout(function(){
+                if(window.__firmyBless && window.__firmyBless[id]){
+                  delete window.__firmyBless[id];
+                  resolve({ok:false, step:'таймаут', error:'Нативная часть не ответила за 40 с'});
+                }
+              }, 40000);
+            });
+          },
           openExternal: function(url) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
           },
@@ -380,6 +397,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
         case "fetch":
             handleFetch(body: body, to: sender)
+        case "vkBless":
+            handleVkBless(body: body, to: sender)
         case "vkToken":
             let token = body["token"] as? String ?? ""
             let userId = body["userId"] as? String ?? ""
@@ -534,6 +553,207 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let js = "window.__firmyResolveFetch && window.__firmyResolveFetch(\(jsonString(id)), \(json));"
         DispatchQueue.main.async {
             (webView ?? self.mainWebView)?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    // MARK: - Лечение implicit-токена VK (audio.* → error 3)
+
+    /// VK закрыла audio.* для implicit-токенов (oauth.vk.com/authorize) в 2024+:
+    /// любой вызов audio.get/search/... возвращает error 3 «Unknown method passed»,
+    /// хотя account.get и users.get работают. Обход — «благословление» токена:
+    /// Google checkin → FCM-receipt → api.vk.com/method/auth.refreshToken.
+    /// После этого тот же токен получает права audio, повторный вход не нужен.
+    ///
+    /// Всё здесь нативно, потому что checkin шлёт бинарный protobuf и отдаёт
+    /// бинарный ответ ~100 КБ — через JS-мост (строки UTF-8) они портились бы.
+    private static let checkinHex = """
+    10001a2a312d3932396130646361306565653535353133323830313731613835
+    383564613764636433373030663822e3010abf010a4567656e657269635f7838
+    362f676f6f676c655f73646b5f7838362f67656e657269635f7838363a342e34
+    2e322f4b4b2f333037393138333a656e672f746573742d6b657973120672616e
+    6368751a0b67656e657269635f7838362a07756e6b6e6f776e320e616e64726f
+    69642d676f6f676c654085b586064a0b67656e657269635f78383650135a1941
+    6e64726f69642053444b206275696c7420666f72207838366207756e6b6e6f77
+    6e6a0e676f6f676c655f73646b5f7838367000100032063331303236303a0633
+    3130323630420b6d6f62696c653a4c54453a48003205656e5f555338f0b4dfa6
+    b99ab8838e01520f3335383234303035313131313131305a006210416d657269
+    63612f4e65775f596f726b70037a1c37315136526e3244445a6c317a50445661
+    616545484974642b59673da00100b00100
+    """
+    private static let gcmUA = "Android-GCM/1.5 (generic_x86 KK)"
+
+    private static func hexData(_ hex: String) -> Data? {
+        let clean = hex.filter { $0.isHexDigit }
+        guard clean.count % 2 == 0 else { return nil }
+        var out = Data(capacity: clean.count / 2)
+        var idx = clean.startIndex
+        while idx < clean.endIndex {
+            let next = clean.index(idx, offsetBy: 2)
+            guard let b = UInt8(clean[idx..<next], radix: 16) else { return nil }
+            out.append(b)
+            idx = next
+        }
+        return out
+    }
+
+    /// Разбор CheckinResponse: поля 7 (android_id) и 8 (security_token), оба fixed64.
+    private static func parseCheckin(_ data: Data) -> (id: String, token: String)? {
+        let bytes = [UInt8](data)
+        var p = 0
+        func varint() -> UInt64? {
+            var num: UInt64 = 0, shift: UInt64 = 0
+            while p < bytes.count {
+                let b = bytes[p]; p += 1
+                num |= UInt64(b & 0x7f) << shift
+                if b & 0x80 == 0 { return num }
+                shift += 7
+                if shift > 63 { return nil }
+            }
+            return nil
+        }
+        var id: String? = nil, token: String? = nil
+        while p < bytes.count {
+            guard let key = varint() else { return nil }
+            switch Int(key & 7) {
+            case 0:
+                guard varint() != nil else { return nil }
+            case 1:
+                guard p + 8 <= bytes.count else { return nil }
+                var v: UInt64 = 0
+                for k in 0..<8 { v |= UInt64(bytes[p + k]) << (8 * k) }
+                p += 8
+                let field = Int(key >> 3)
+                if field == 7 { id = String(v) } else if field == 8 { token = String(v) }
+                if id != nil && token != nil { return (id!, token!) }
+            case 2:
+                guard let len = varint(), len <= UInt64(bytes.count), p + Int(len) <= bytes.count else { return nil }
+                p += Int(len)
+            case 5:
+                guard p + 4 <= bytes.count else { return nil }
+                p += 4
+            default:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Полный цикл лечения. Работает в фоновой очереди, вызывает семафор —
+    /// на главном потоке висеть не должна.
+    static func blessVkToken(token: String, ua: String) -> [String: Any] {
+        var log: [String] = []
+        func fail(_ step: String, _ err: String) -> [String: Any] {
+            log.append("✗ " + step + ": " + err)
+            return ["ok": false, "step": step, "error": err, "log": log]
+        }
+        func syncRequest(_ url: URL, method: String, headers: [String: String], body: Data?) -> (Data?, Int, String?) {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 25
+            req.httpMethod = method
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            req.httpBody = body
+            let sem = DispatchSemaphore(value: 0)
+            var out: (Data?, Int, String?) = (nil, 0, nil)
+            URLSession.shared.dataTask(with: req) { data, resp, err in
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                out = (data, status, err?.localizedDescription)
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 30)
+            return out
+        }
+
+        guard !token.isEmpty else { return fail("токен", "нет токена VK") }
+        guard let query = hexData(checkinHex) else { return fail("checkin", "не собрались байты protobuf") }
+
+        // 1) Google checkin → android_id + security_token (сжатие не нужно: Google принимает сырой protobuf)
+        let (cData, cStatus, cErr) = syncRequest(
+            URL(string: "https://android.clients.google.com/checkin")!,
+            method: "POST",
+            headers: ["User-Agent": gcmUA, "Content-Type": "application/x-protobuffer"],
+            body: query)
+        guard cErr == nil, cStatus == 200, let cData = cData, !cData.isEmpty else {
+            return fail("checkin", cErr ?? "HTTP \(cStatus)")
+        }
+        guard let auth = parseCheckin(cData) else { return fail("checkin", "не разобран ответ Google (\(cData.count) б)") }
+        log.append("✓ checkin: android_id " + String(auth.id.prefix(6)) + "…")
+
+        // 2) c2dm/register3 → FCM-receipt (без него VK не вернёт новый токен)
+        let appidChars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-"
+        let appid = String((0..<11).map { _ in appidChars.randomElement()! })
+        let form: [String: String] = [
+            "X-scope": "GCM", "X-osv": "23", "X-subtype": "54740537194", "X-app_ver": "460",
+            "X-kid": "|ID|1|", "X-appid": appid, "X-gmsv": "200313005", "X-cliv": "iid-12211000",
+            "X-app_ver_name": "56 lite", "X-X-kid": "|ID|1|", "X-subscription": "54740537194",
+            "X-X-subscription": "54740537194", "X-X-subtype": "54740537194",
+            "app": "com.perm.kate_new_6", "sender": "54740537194", "device": auth.id,
+            "cert": "966882ba564c2619d55d0a9afd4327a38c327456", "app_ver": "460",
+            "info": "U_ojcf1ahbQaUO6eTSP7b7WomakK_hY", "gcm_ver": "200313005",
+            "plat": "0", "target_ver": "28",
+        ]
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let formStr = form.map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+            return ek + "=" + ev
+        }.joined(separator: "&")
+        let (rData, rStatus, rErr) = syncRequest(
+            URL(string: "https://android.clients.google.com/c2dm/register3")!,
+            method: "POST",
+            headers: [
+                "User-Agent": gcmUA,
+                "Authorization": "AidLogin " + auth.id + ":" + auth.token,
+                "Content-Type": "application/x-www-form-urlencoded",
+            ],
+            body: formStr.data(using: .utf8))
+        guard rErr == nil, rStatus == 200, let rData = rData else { return fail("register3", rErr ?? "HTTP \(rStatus)") }
+        let rText = String(data: rData, encoding: .ascii) ?? ""
+        guard let markerRange = rText.range(of: "|ID|1|:") else { return fail("register3", String(rText.prefix(80))) }
+        let receipt = String(rText[markerRange.upperBound...])
+        guard !receipt.isEmpty, receipt != "PHONE_REGISTRATION_ERROR" else { return fail("register3", "Google не выдал receipt") }
+        log.append("✓ FCM receipt: " + String(receipt.count) + " симв.")
+
+        // 3) auth.refreshToken(receipt) → токен с правами audio
+        var comps = URLComponents(string: "https://api.vk.com/method/auth.refreshToken")!
+        comps.queryItems = [
+            URLQueryItem(name: "access_token", value: token),
+            URLQueryItem(name: "receipt", value: receipt),
+            URLQueryItem(name: "v", value: "5.95"),
+        ]
+        guard let refreshURL = comps.url else { return fail("refreshToken", "не собрался URL") }
+        let (vData, vStatus, vErr) = syncRequest(refreshURL, method: "GET",
+                                                headers: ["User-Agent": ua], body: nil)
+        guard vErr == nil, let vData = vData, let obj = (try? JSONSerialization.jsonObject(with: vData)) as? [String: Any] else {
+            return fail("refreshToken", vErr ?? "не-JSON ответ VK (HTTP \(vStatus))")
+        }
+        if let err = obj["error"] as? [String: Any] {
+            let code = err["error_code"] as? Int ?? 0
+            let msg = err["error_msg"] as? String ?? "?"
+            return fail("refreshToken", "VK error \(code): \(msg)")
+        }
+        guard let resp = obj["response"] as? [String: Any],
+              let newToken = resp["token"] as? String, !newToken.isEmpty else {
+            return fail("refreshToken", "VK не вернул токен")
+        }
+        if newToken == token { return fail("refreshToken", "VK вернул тот же токен — лечение не сработало") }
+        log.append("✓ refreshToken: токен обновлён")
+        return ["ok": true, "token": newToken, "log": log]
+    }
+
+    private func handleVkBless(body: [String: Any], to webView: WKWebView?) {
+        let token = body["token"] as? String ?? ""
+        let rid = body["rid"] as? String ?? ""
+        let ua = kateUA
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = WebPlayerModel.blessVkToken(token: token, ua: ua)
+            let payload = result
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            let js = "window.__firmyResolveBless && window.__firmyResolveBless(\(self.jsonString(rid)), \(json));"
+            DispatchQueue.main.async {
+                (webView ?? self.mainWebView)?.evaluateJavaScript(js, completionHandler: nil)
+            }
         }
     }
 

@@ -218,6 +218,13 @@
     }catch(e){ console.warn('vkStatus', e); }
   }
 
+  // Лечение VK (см. blessVk) отработало в фоне — сообщаем ровно один раз.
+  function blessToast(){
+    if(!window.__fmBlessFixed) return;
+    window.__fmBlessFixed = false;
+    toast('✅ VK: токен вылечен — права на музыку возвращены');
+  }
+
   async function autoLoadMusic(){
     showTab('search');
     $('searchList').innerHTML = '<div class="empty">Загружаю твою музыку из VK…</div>';
@@ -237,6 +244,7 @@
     if(items.length){
       renderSearchResults(items);
       toast('VK подключён · загружено треков: ' + items.length);
+      blessToast();
       try{ await M.playTrack(items[0], items); showTab('player'); }
       catch(e){ const m = String((e && e.message) || e); fmErr('autoplay', m); console.warn('autoplay', e); showTab('search'); }
       return;
@@ -499,6 +507,7 @@
       const res = await F.remoteMusicSearch(q, 'vk', 50, 0);
       searchResults = res.items || [];
       renderSearchResults(searchResults);
+      blessToast();
       return true;
     }catch(e){
       listNote = esc(String((e && e.message) || e));
@@ -521,6 +530,7 @@
       }
       searchResults = (res && res.items) || res || [];
       renderSearchResults(searchResults);
+      blessToast();
       return true;
     }catch(e){
       listNote = esc(String((e && e.message) || e));
@@ -870,6 +880,11 @@
       add('Токен VK', tok ? ('есть, ' + tok.length + ' симв., user_id=' + (s.vkUserId || 'пусто')) : 'НЕТ (!)');
     }catch(e){ add('Токен VK', 'ошибка чтения: ' + ((e && e.message) || e)); }
     try{
+      if(F.getBlessStatus) add('Лечение VK (audio.*)', F.getBlessStatus().status);
+    }catch(e){ add('Лечение VK', 'ошибка: ' + ((e && e.message) || e)); }
+    const bl = window.__fmBlessLog || [];
+    bl.slice(-6).forEach(x => L.push('   · ' + x));
+    try{
       const st = M.getState();
       add('Текущий трек', st.currentTrack ? (st.currentTrack.title + ' — ' + st.currentTrack.artist) : 'нет');
       add('Очередь', ((st.currentQueue || []).length) + ' треков');
@@ -908,6 +923,7 @@
     catch(e){ lines.push('audio.get (мои треки): ОШИБКА: ' + ((e && e.message) || e)); }
     try{ const r = await F.remoteMusicSearch('love', 'vk', 5, 0); const n = (r && r.items && r.items.length) || 0; lines.push('audio.search: ' + (n ? ('OK, ' + n + ' треков') : 'OK, но 0 результатов')); }
     catch(e){ lines.push('audio.search: ОШИБКА: ' + ((e && e.message) || e)); }
+    try{ if(F.getBlessStatus) lines.push('лечение VK: ' + F.getBlessStatus().status); }catch{}
     try{ showDiagnostics(lines.join('\n') + '\n\n' + await buildDiagnostics()); }
     catch(e){ showDiagnostics(lines.join('\n')); }
   }
@@ -931,7 +947,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.1';
+      const v = document.documentElement.getAttribute('data-version') || '4.5';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -942,7 +958,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='12') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='13') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

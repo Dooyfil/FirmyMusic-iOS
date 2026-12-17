@@ -123,6 +123,87 @@
     else entry.reject(new Error((payload && payload.error) || 'Ошибка сети'));
   };
 
+  // callback нативной части для лечения VK-токена (см. blessVk)
+  window.__firmyResolveBless = function(id, payload){
+    const map = window.__firmyBless || {};
+    const fn = map[id];
+    if(!fn) return;
+    delete map[id];
+    fn(payload || { ok:false, error:'Пустой ответ нативной части' });
+  };
+
+  /* ==== ЛЕЧЕНИЕ ТОКЕНА VK ====
+     VK закрыла audio.* для implicit-токенов (то, что даёт вход через
+     oauth.vk.com/authorize): account.get работает, а audio.get/search/
+     getRecommendations возвращают error 3 «Unknown method passed».
+     Лечение: Google checkin → FCM-receipt → api.vk.com/method/auth.refreshToken.
+     Нативная часть (ContentView.blessVkToken) делает сетевую работу, здесь —
+     сохранение нового токена и ДОКАЗАТЕЛЬСТВО: audio.get обязан ответить. */
+  function blessLog(line){
+    window.__fmBlessLog = window.__fmBlessLog || [];
+    window.__fmBlessLog.push(String(line));
+    if(window.__fmBlessLog.length > 24) window.__fmBlessLog.shift();
+  }
+  let blessPromise = null;
+  function blessVk(reason){
+    if(blessPromise) return blessPromise;
+    blessPromise = (async ()=>{
+      const t0 = Date.now();
+      const nat = window.FirmyMobileNative;
+      if(!nat || typeof nat.vkBless !== 'function'){
+        blessLog('✗ мост vkBless не найден — старая сборка');
+        return { ok:false, error:'Эта сборка без лечения VK — обнови приложение' };
+      }
+      if(!settings.vkAccessToken) return { ok:false, error:'Нет токена VK' };
+      blessLog('— лечение VK: ' + (reason || 'запуск'));
+      let r;
+      try{
+        r = await withTimeout(nat.vkBless(settings.vkAccessToken), 45000, 'Лечение VK: таймаут 45 с');
+      }catch(e){
+        const m = String((e && e.message) || e);
+        blessLog('✗ ' + m);
+        window.__fmBlessStatus = m;
+        return { ok:false, error:m };
+      }
+      (r && r.log ? r.log : []).forEach(blessLog);
+      if(!r || !r.ok){
+        const err = (r && (r.error || r.step)) || 'неизвестная ошибка';
+        const step = (r && r.step) || '?';
+        blessLog('✗ ' + err);
+        window.__fmBlessStatus = 'шаг «' + step + '»: ' + err;
+        return { ok:false, error:err, step:step };
+      }
+      if(r.token && r.token !== settings.vkAccessToken){
+        settings.vkAccessToken = r.token;
+        saveSettings();
+        blessLog('✓ новый токен сохранён');
+      }
+      // Доказательство: без error 3 и с реальными треками.
+      try{
+        const q = new URLSearchParams({ access_token: settings.vkAccessToken, v: VK_VER, count: '1' });
+        const data = await vkFetchJson(`${VK_API}/audio.get?${q}`);
+        if(data && data.error){
+          const msg = 'VK error ' + data.error.error_code + ': ' + (data.error.error_msg || '?');
+          blessLog('✗ проверка audio.get: ' + msg);
+          window.__fmBlessStatus = 'токен обновлён, но audio.get: ' + msg;
+          return { ok:false, error:'audio.get всё ещё недоступен (' + msg + ')' };
+        }
+        const n = ((data && data.response && data.response.items) || []).length;
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        blessLog('✓ audio.get: OK, ' + n + ' треков · ' + sec + ' с');
+        window.__fmBlessStatus = 'вылечено за ' + sec + ' с: audio.get отвечает, ' + n + ' треков';
+        window.__fmBlessFixed = true;
+        return { ok:true, tracks:n };
+      }catch(e){
+        const m = String((e && e.message) || e);
+        blessLog('✗ проверка audio.get: ' + m);
+        window.__fmBlessStatus = 'ошибка проверки: ' + m;
+        return { ok:false, error:m };
+      }
+    })().finally(()=>{ blessPromise = null; });
+    return blessPromise;
+  }
+
   async function vkRequest(method, params={}){
     if(!settings.vkAccessToken){
       netLog({ m:method, ms:0, ok:false, info:'нет токена VK' });
@@ -132,7 +213,19 @@
     if(data?.error){
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
       netLog({ m:method, ms:0, ok:false, info:'VK error '+code+': '+msg });
-      if(/unknown method/i.test(msg) || code===3) throw new Error(`VK: метод ${method} недоступен для этого токена. Нужен токен с правами audio — выйди и войди заново. (${msg})`);
+      if(code===3 || /unknown method/i.test(msg)){
+        // Типичная причина — implicit-токен без прав audio (см. blessVk).
+        // Лечим один раз за сессию и повторяем запрос; повторно не лечим,
+        // чтобы при неудаче не уходить в бесконечный цикл.
+        if(!window.__fmBlessTried){
+          window.__fmBlessTried = 1;
+          const b = await blessVk('error 3 на ' + method);
+          if(b && b.ok) return vkRequest(method, params);
+          const hint = b && b.error ? ' Лечение не помогло: ' + b.error + '.' : '';
+          throw new Error(`VK: метод ${method} недоступен для этого токена.${hint} (${msg})`);
+        }
+        throw new Error(`VK: метод ${method} недоступен для этого токена. (${msg})`);
+      }
       if(code===5) throw new Error('VK: токен недействителен или истёк. Войди в VK заново.');
       if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio, offline.');
       throw new Error(msg);
@@ -413,6 +506,7 @@
     getSettings, patchSettings, onSettingsChanged,
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
     setVKCredentials, getVKStatus, loginVK, verifyVK, checkToken,
+    blessVk, getBlessStatus:()=>({ status: window.__fmBlessStatus || 'не запускалось', log: (window.__fmBlessLog || []).slice() }),
     prepareMusicSource,
     listPlaylists, createPlaylist, renamePlaylist, deletePlaylist, duplicatePlaylist,
     addMusicTracks, removeMusicTrack, clearMusicPlaylist, reorderMusicTrack, shuffleMusicPlaylist,
