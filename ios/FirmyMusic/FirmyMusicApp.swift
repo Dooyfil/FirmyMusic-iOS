@@ -6,6 +6,18 @@ import UIKit
 /// WKWebView/SwiftUI-ошибки презентации), сохраняет причину в UserDefaults
 /// и показывает её в приложении при СЛЕДУЮЩЕМ запуске. Так мы получаем
 /// реальную причину вылета прямо с устройства без логов.
+
+/// ВАЖНО: NSSetUncaughtExceptionHandler требует C-указатель — замыкание
+/// НЕ может захватывать контекст (иначе «a C function pointer cannot be
+/// formed from a closure that captures context»). Поэтому обработчик —
+/// отдельная глобальная функция, а не замыкание.
+private func crashForensicsHandler(_ exception: NSException) {
+    let top = exception.callStackSymbols.prefix(8).joined(separator: " ⏎ ")
+    let note = "\(exception.name.rawValue): \(exception.reason ?? "без описания")\n\(top)"
+    // Только UserDefaults — без аллокаций тяжёлых структур.
+    UserDefaults.standard.set(note, forKey: CrashForensics.key)
+}
+
 enum CrashForensics {
     static let key = "firmyLastCrashNote"
     private static var installed = false
@@ -13,12 +25,7 @@ enum CrashForensics {
     static func install() {
         guard !installed else { return }
         installed = true
-        NSSetUncaughtExceptionHandler { exception in
-            let top = exception.callStackSymbols.prefix(8).joined(separator: " ⏎ ")
-            let note = "\(exception.name.rawValue): \(exception.reason ?? "без описания")\n\(top)"
-            // Только UserDefaults — без аллокаций тяжёлых структур.
-            UserDefaults.standard.set(note, forKey: key)
-        }
+        NSSetUncaughtExceptionHandler(crashForensicsHandler)
     }
 
     /// Возвращает сохранённую причину прошлого вылета (и удаляет её).
