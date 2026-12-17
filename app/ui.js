@@ -1,5 +1,6 @@
 'use strict';
-/* FirmyMusic 4.0 — PULSE UI.
+/* FirmyMusic 4.6 — LIQUID GLASS UI (полный редизайн).
+   Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер + полноэкранный плеер.
    Движок отдаёт state: currentTrack / positionMs / durationMs /
    playbackStatus / currentQueue / wave (см. music-player.js snapshot).
    3 способа входа: (1) окно OAuth в приложении, (2) Safari + буфер обмена,
@@ -30,8 +31,9 @@
     fmErr('Promise', r.message || String(r));
   });
 
-  const screens = ['player','search','playlists','settings'];
-  let activeTab = 'player';
+  const screens = ['home','search','playlists','settings'];
+  let activeTab = 'home';
+  let playerOpen = false;
   let searchResults = [];
   let lastListKind = 'my'; // 'my' | 'rec' | 'search' | 'fav' | 'history'
   let listNote = '';       // причина «список пуст» — переживает переключение вкладок
@@ -56,8 +58,11 @@
     return s ? s.toUpperCase() : 'URL';
   }
 
-  /* ================= tabs ================= */
+  /* ================= tabs + полноэкранный плеер ================= */
   function showTab(name){
+    // «плеер» — больше не вкладка, а оверлей поверх интерфейса
+    if(name==='player'){ openPlayer(); return; }
+    closePlayer();
     activeTab = name;
     screens.forEach(sc=>{
       const el = $('screen-'+sc);
@@ -67,8 +72,23 @@
     });
     if(name==='playlists') renderPlaylists();
     if(name==='search') renderSearchResults(searchResults);
+    if(name==='home') renderHome();
+  }
+  function openPlayer(){
+    playerOpen = true;
+    const ov = $('screen-player');
+    if(ov){ ov.classList.add('open'); ov.setAttribute('aria-hidden','false'); }
+    try{ renderLyrics(M.getState()); }catch{}
+  }
+  function closePlayer(){
+    if(!playerOpen) return;
+    playerOpen = false;
+    const ov = $('screen-player');
+    if(ov){ ov.classList.remove('open'); ov.setAttribute('aria-hidden','true'); }
   }
   document.querySelectorAll('.dock-btn[data-tab]').forEach(b=>b.addEventListener('click', ()=>showTab(b.dataset.tab)));
+  const pc = $('btnPlayerClose'); if(pc) pc.addEventListener('click', closePlayer);
+  const pq = $('btnPlayerQueue'); if(pq) pq.addEventListener('click', ()=>showTab('playlists'));
 
   /* ================= toast ================= */
   let toastTimer = null;
@@ -396,6 +416,24 @@
     const q = st.currentQueue || [];
     const qm=$('queueMeta'); if(qm) qm.textContent = q.length ? (q.length+' треков') : 'Пусто';
     renderHeart();
+
+    // ---- мини-плеер ----
+    const mini = $('miniBar');
+    if(mini){
+      mini.classList.toggle('on', !!t);
+      if(t){
+        const mt=$('miniTitle'); if(mt) mt.textContent = title;
+        const ma=$('miniArtist'); if(ma) ma.textContent = artist;
+        const mc=$('miniCover');
+        if(mc){
+          const cov2 = artSrc(t);
+          if(cov2){
+            if(mc.dataset.src !== cov2){ mc.innerHTML = '<img src="'+esc(cov2)+'" alt="">'; mc.dataset.src = cov2; }
+          } else if(mc.dataset.src){ mc.innerHTML = '♪'; mc.dataset.src = ''; }
+        }
+        const mi=$('miniIcon'); if(mi) mi.textContent = playing ? '⏸' : '▶';
+      }
+    }
   }
 
   /* ================= lyrics ================= */
@@ -497,6 +535,14 @@
   $('btnSleep').addEventListener('click', cycleSleep);
   $('btnSleepCancel').addEventListener('click', ()=>clearSleep());
 
+  // ---- мини-плеер: кнопки ----
+  const mo1=$('miniOpen'); if(mo1) mo1.addEventListener('click', openPlayer);
+  const mo2=$('miniOpen2'); if(mo2) mo2.addEventListener('click', openPlayer);
+  const mp=$('miniPlay'); if(mp) mp.addEventListener('click', ()=>M.toggle());
+  const mn=$('miniNext'); if(mn) mn.addEventListener('click', ()=>M.next());
+  // ---- кнопка входа на Главной ----
+  const mvk=$('btnVkHome'); if(mvk) mvk.addEventListener('click', doLogin);
+
   /* ================= search ================= */
   async function doSearch(){
     const q = $('searchInput').value.trim();
@@ -506,6 +552,7 @@
     try{
       const res = await F.remoteMusicSearch(q, 'vk', 50, 0);
       searchResults = res.items || [];
+      pushSearchHistory(q);
       renderSearchResults(searchResults);
       blessToast();
       return true;
@@ -617,11 +664,11 @@
       const pls = await M.listPlaylists();
       $('plCount').textContent = pls.length + ' плейлист(ов)';
       $('plList').innerHTML = pls.map(p=>
-        '<div class="row" data-pl="'+esc(p.id)+'">'+
-          '<div class="r-cover">≡</div>'+
-          '<div class="r-meta"><div class="r-title">'+esc(p.name)+'</div>'+
-          '<div class="r-sub">'+((p.tracks||[]).length)+' треков</div></div>'+
-          '<button class="r-btn" data-pldel="'+esc(p.id)+'" title="Удалить">✕</button>'+
+        '<div class="pl-card" data-pl="'+esc(p.id)+'">'+
+          '<div class="pl-ico">≡</div>'+
+          '<div class="pl-t">'+esc(p.name)+'</div>'+
+          '<div class="pl-s">'+((p.tracks||[]).length)+' треков</div>'+
+          '<button class="pl-x" data-pldel="'+esc(p.id)+'" title="Удалить">✕</button>'+
         '</div>'
       ).join('') || '<div class="empty">Нет плейлистов — создай первый</div>';
       $('plList').querySelectorAll('[data-pl]').forEach(el=>{
@@ -828,8 +875,202 @@
   }
   document.querySelectorAll('.theme-dot').forEach(b=>b.addEventListener('click', ()=>applyTheme(b.dataset.theme)));
 
+  /* ============================================================
+     ГЛАВНАЯ (новая вкладка): герой, быстрый доступ, рекомендации,
+     недавние слушания, статистика, баннер входа в VK.
+     ============================================================ */
+  let homeRecsCache = null;
+  let homeRecsFailed = false;
+  function greeting(){
+    const h = new Date().getHours();
+    if(h < 5)  return 'ДОБРОЙ НОЧИ';
+    if(h < 12) return 'ДОБРОЕ УТРО';
+    if(h < 18) return 'ДОБРЫЙ ДЕНЬ';
+    return 'ДОБРЫЙ ВЕЧЕР';
+  }
+  function hcardHTML(t, i){
+    const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
+    return '<button class="hcard" data-h="'+i+'">'+
+      '<div class="hc-cover">'+cover+'</div>'+
+      '<div class="hc-t">'+esc(t.title||'Без названия')+'</div>'+
+      '<div class="hc-s">'+esc(t.artist||'')+'</div>'+
+    '</button>';
+  }
+  function bindHCards(box, list){
+    box.querySelectorAll('[data-h]').forEach(b=>b.addEventListener('click', async ()=>{
+      const i = Number(b.getAttribute('data-h'));
+      const t = list[i]; if(!t) return;
+      try{ await M.playTrack(t, list); openPlayer(); }
+      catch(e){ toast((e && e.message) || String(e)); }
+    }));
+  }
+  function lastTrackOf(){
+    const hist = (M.getListeningHistory && M.getListeningHistory()) || [];
+    return hist[0] && hist[0].track ? { track: hist[0].track, pool: hist.map(x=>x.track).filter(Boolean) } : null;
+  }
+  async function renderHome(){
+    try{ const k=$('homeKicker'); if(k) k.textContent = greeting(); }catch{}
+
+    // герой: текущий трек → последний прослушанный → приглашение
+    const hero = $('homeHero');
+    if(hero){
+      const t = (M.getState() || {}).currentTrack;
+      const last = lastTrackOf();
+      if(t){
+        const cover = artSrc(t);
+        hero.innerHTML = '<div class="hh-empty">'+
+          '<div class="hh-cover">'+(cover ? '<img src="'+esc(cover)+'" alt="">' : '♪')+'</div>'+
+          '<div class="hh-txt"><div class="hh-k">ПРОДОЛЖИТЬ</div>'+
+          '<div class="hh-t">'+esc(t.title||'')+'</div>'+
+          '<div class="hh-s">'+esc(t.artist||'')+'</div></div>'+
+          '<button class="hh-go" data-hh="open">▶</button></div>';
+      } else if(last){
+        const cover = artSrc(last.track);
+        hero.innerHTML = '<div class="hh-empty">'+
+          '<div class="hh-cover">'+(cover ? '<img src="'+esc(cover)+'" alt="">' : '♪')+'</div>'+
+          '<div class="hh-txt"><div class="hh-k">ПОСЛЕДНИЙ ТРЕК</div>'+
+          '<div class="hh-t">'+esc(last.track.title||'')+'</div>'+
+          '<div class="hh-s">'+esc(last.track.artist||'')+'</div></div>'+
+          '<button class="hh-go" data-hh="play-last">▶</button></div>';
+      } else {
+        hero.innerHTML = '<div class="hh-empty">'+
+          '<div class="hh-ico">♪</div>'+
+          '<div class="hh-txt"><div class="hh-k">FIRMY MUSIC</div>'+
+          '<div class="hh-t">Твоя музыка из VK</div>'+
+          '<div class="hh-s">Войди в VK или найди трек в Поиске</div></div></div>';
+      }
+      hero.querySelectorAll('[data-hh]').forEach(b=>b.addEventListener('click', async ()=>{
+        const mode = b.getAttribute('data-hh');
+        if(mode==='open'){ openPlayer(); return; }
+        const lt = lastTrackOf();
+        if(lt){ try{ await M.playTrack(lt.track, lt.pool); openPlayer(); }catch(e){ toast((e&&e.message)||String(e)); } }
+        else toast('История пуста — послушай музыку');
+      }));
+    }
+
+    // статистика
+    const stats = $('homeStats');
+    if(stats){
+      const histN = ((M.getListeningHistory && M.getListeningHistory()) || []).length;
+      const qN = ((M.getState() || {}).currentQueue || []).length;
+      stats.innerHTML =
+        '<div class="stat"><b>'+favs.length+'</b><span>избранное</span></div>'+
+        '<div class="stat"><b>'+histN+'</b><span>прослушано</span></div>'+
+        '<div class="stat"><b>'+qN+'</b><span>в очереди</span></div>';
+    }
+
+    // рекомендации (кэшируем, чтобы не дёргать VK на каждый показ)
+    const recsBox = $('homeRecs');
+    if(recsBox){
+      if(homeRecsCache && homeRecsCache.length){
+        recsBox.innerHTML = homeRecsCache.slice(0,10).map(hcardHTML).join('');
+        bindHCards(recsBox, homeRecsCache);
+      } else if(!recsBox.dataset.loading && !homeRecsFailed){
+        recsBox.dataset.loading = '1';
+        try{
+          const r = await F.remoteMusicRecommendations(20);
+          homeRecsCache = ((r && r.items) || []).filter(Boolean);
+        }catch{ homeRecsCache = []; }
+        delete recsBox.dataset.loading;
+        if(homeRecsCache && homeRecsCache.length){
+          recsBox.innerHTML = homeRecsCache.slice(0,10).map(hcardHTML).join('');
+          bindHCards(recsBox, homeRecsCache);
+        } else {
+          homeRecsFailed = true; // входа нет — не дёргаем VK на каждый показ Главной
+          recsBox.innerHTML = '<div class="empty">Рекомендации недоступны — войди в VK</div>';
+        }
+      }
+    }
+
+    // недавние слушания
+    const recBox = $('homeRecent');
+    if(recBox){
+      const hist = ((M.getListeningHistory && M.getListeningHistory()) || [])
+        .map(x=>x.track).filter(Boolean).slice(0,10);
+      if(hist.length){
+        recBox.innerHTML = hist.map(hcardHTML).join('');
+        bindHCards(recBox, hist);
+      } else {
+        recBox.innerHTML = '<div class="empty">История появится после первого трека</div>';
+      }
+    }
+
+    // баннер входа
+    const hv = $('homeVk');
+    if(hv){
+      try{ const s = await F.getVKStatus(); hv.hidden = !!s.connected; }
+      catch{ hv.hidden = true; }
+    }
+  }
+
+  // плитки быстрого доступа + ссылки «ВСЕ →»
+  document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click', ()=>{
+    const a = b.getAttribute('data-home');
+    if(a==='my'){ showTab('search'); loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Загружаю мои треки…'); }
+    else if(a==='rec'){ showTab('search'); loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Загружаю рекомендации…'); }
+    else if(a==='fav'){
+      showTab('search');
+      lastListKind='fav'; searchResults = favs.slice();
+      renderSearchResults(searchResults);
+      if(!favs.length) toast('В избранном пока пусто');
+    }
+    else if(a==='history'){
+      showTab('search');
+      lastListKind='history';
+      const h = (M.getListeningHistory && M.getListeningHistory()) || [];
+      searchResults = h.map(x=>x.track).filter(Boolean);
+      renderSearchResults(searchResults);
+      if(!searchResults.length) toast('История пуста — послушай музыку');
+    }
+    else if(a==='wave'){
+      (async ()=>{
+        try{
+          if(!M.getState().wave){ await M.startWave(); toast('Моя волна запущена ≈'); }
+          openPlayer();
+        }catch(e){ toast((e && e.message) || String(e)); }
+      })();
+    }
+  }));
+
+  /* ---------- история поисковых запросов (чипы под строкой поиска) ---------- */
+  const QH_KEY = 'fm-search-history';
+  function searchHistory(){
+    try{ return JSON.parse(localStorage.getItem(QH_KEY) || '[]') || []; }
+    catch{ return []; }
+  }
+  function pushSearchHistory(q){
+    try{
+      const h = searchHistory().filter(x=>x!==q);
+      h.unshift(q);
+      localStorage.setItem(QH_KEY, JSON.stringify(h.slice(0,8)));
+    }catch{}
+    renderFindHint();
+  }
+  function renderFindHint(){
+    const box = $('findHint');
+    if(!box) return;
+    const h = searchHistory();
+    if(!h.length){ box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = h.map(q=>'<button class="q-chip" data-q="'+esc(q)+'"><b>↻</b>'+esc(q)+'</button>').join('');
+    box.querySelectorAll('[data-q]').forEach(b=>b.addEventListener('click', ()=>{
+      $('searchInput').value = b.getAttribute('data-q');
+      doSearch();
+    }));
+  }
+
+
   /* ================= state wiring ================= */
-  M.onState(()=>{ syncAll(); if(activeTab==='playlists') renderQueue(); });
+  let homeTick = false;
+  M.onState(()=>{
+    syncAll();
+    if(activeTab==='playlists') renderQueue();
+    // главная: герой/статистика живут вместе с плеером, но не на каждое событие
+    if(activeTab==='home' && !homeTick){
+      homeTick = true;
+      setTimeout(()=>{ homeTick=false; if(activeTab==='home') renderHome(); }, 900);
+    }
+  });
 
   // позиция/время обновляются даже без событий движка
   setInterval(()=>{
@@ -843,14 +1084,16 @@
     }
     $('timeCur').textContent = fmtMs(posMs);
     $('timeDur').textContent = fmtMs(durMs);
-    if(activeTab==='player') renderLyrics(st);
+    const mpb=$('miniProg');
+    if(mpb) mpb.style.width = (durMs>0 ? (posMs/durMs)*100 : 0) + '%';
+    if(playerOpen) renderLyrics(st);
   }, 500);
 
   function startLyricLoop(){
     const tick = ()=>{
       try{
         const st = M.getState();
-        if(st && st.playbackStatus==='Playing' && activeTab==='player') renderLyrics(st);
+        if(st && st.playbackStatus==='Playing' && playerOpen) renderLyrics(st);
       }catch{}
       requestAnimationFrame(tick);
     };
@@ -947,7 +1190,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.5';
+      const v = document.documentElement.getAttribute('data-version') || '4.6';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -955,10 +1198,12 @@
     try{ await refreshVkStatus(); }catch(e){ fmErr('init:vkStatus', (e && e.message) || e); }
     try{ await M.init(); }catch(e){ fmErr('init:player', (e && e.message) || e); }
     try{ syncAll(); }catch(e){ fmErr('init:syncAll', (e && e.message) || e); }
+    try{ renderFindHint(); }catch(e){ fmErr('init:findHint', (e && e.message) || e); }
+    try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='13') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='14') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

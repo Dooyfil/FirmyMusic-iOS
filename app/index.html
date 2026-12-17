@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="ru" data-build="13" data-version="4.5" data-theme="pulse">
+<html lang="ru" data-build="14" data-version="4.6" data-theme="pulse">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#05070a">
+  <meta name="theme-color" content="#04050a">
   <link rel="apple-touch-icon" href="./icon.png">
   <link rel="icon" href="./icon.png">
   <title>FirmyMusic</title>
@@ -13,118 +13,104 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="bg-grid"></div>
   <div class="bg-aurora" aria-hidden="true"><i class="bl1"></i><i class="bl2"></i><i class="bl3"></i></div>
   <div class="bg-glow"></div>
+  <div class="bg-noise" aria-hidden="true"></div>
 
   <div class="shell">
 
     <!-- ================= HEADER ================= -->
     <header class="head">
       <div class="logo">
-        <span class="logo-mark">▮▮</span>
+        <span class="logo-mark">
+          <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </span>
         <div class="logo-txt">
           <div class="logo-name">FIRMY<span>MUSIC</span></div>
           <div class="logo-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <span class="ver-chip" id="verChip">4.5</span>
+      <span class="ver-chip" id="verChip">4.6</span>
       <button class="vk-pill" id="btnVk">
         <span class="vk-dot"></span>
         <span id="btnVkLabel">Вход</span>
       </button>
     </header>
 
-    <!-- ================= TOP SEGMENTED TABS ================= -->
-    <nav class="segs">
-      <button class="dock-btn active" data-tab="player"><span class="seg-ico">▶</span><span>ПЛЕЕР</span></button>
-      <button class="dock-btn" data-tab="search"><span class="seg-ico">⌕</span><span>ПОИСК</span></button>
-      <button class="dock-btn" data-tab="playlists"><span class="seg-ico">≣</span><span>МЕДИА</span></button>
-      <button class="dock-btn" data-tab="settings"><span class="seg-ico">⚙</span><span>ЕЩЁ</span></button>
-    </nav>
-
+    <!-- ================= STAGE ================= -->
     <main class="stage">
 
-      <!-- ================= PLAYER ================= -->
-      <section class="view active" id="screen-player">
-        <div class="p-hero">
-          <div class="art-wrap">
-            <i class="art-halo" aria-hidden="true"></i>
-            <div class="art">
-              <div class="art-frame" id="nowGlow"></div>
-              <div class="art-img" id="nowCover"><span class="art-note">♪</span></div>
-              <canvas id="spectrum" class="spectrum"></canvas>
-              <button class="heart" id="btnLike" title="В избранное"><span id="likeIcon">♡</span></button>
-              <i class="art-sheen" aria-hidden="true"></i>
-            </div>
-          </div>
-
-          <div class="p-meta">
-            <div class="kicker">
-              <span class="pulse"></span>
-              <span class="k-txt">СЕЙЧАС ИГРАЕТ</span>
-              <span class="tag" id="tagState">STOP</span>
-              <span class="tag" id="tagSrc">VK</span>
-            </div>
-            <div class="meta-title" id="nowTitle">Ничего не играет</div>
-            <div class="meta-artist" id="nowArtist">Найди трек в поиске</div>
-          </div>
-
-          <div class="p-progress">
-            <span id="timeCur">0:00</span>
-            <div class="scrub">
-              <input type="range" id="seek" min="0" max="1000" value="0">
-            </div>
-            <span id="timeDur">0:00</span>
-          </div>
-
-          <div class="pad">
-            <button class="sq" id="btnShuffle" title="Перемешать"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
-            <button class="sq" id="btnPrev" title="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
-            <button class="play" id="btnPlay" title="Плей / Пауза"><span id="playIcon">▶</span><i class="play-ring"></i></button>
-            <button class="sq" id="btnNext" title="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
-            <button class="sq" id="btnRepeat" title="Повтор"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg><em id="repeatIcon"></em></button>
-          </div>
-
-          <div class="chips p-chips">
-            <button class="chip" id="btnEq"><b>EQ</b> ЭКВАЛАЙЗЕР</button>
-            <button class="chip" id="btnSpeed"><b>×</b><span id="speedLabel">1x</span></button>
-            <button class="chip" id="btnWave"><b>≈</b> МОЯ ВОЛНА</button>
-            <button class="chip" id="btnSleep"><b>☾</b><span id="sleepLabel">СОН</span></button>
-          </div>
-
-          <div class="sleep-bar" id="sleepBar" hidden>
-            <span id="sleepInfo">Таймер сна: —</span>
-            <button id="btnSleepCancel">Отмена</button>
-          </div>
+      <!-- ================= ГЛАВНАЯ (новая) ================= -->
+      <section class="view active" id="screen-home">
+        <div class="v-head">
+          <div class="v-kicker" id="homeKicker">ДОБРЫЙ ДЕНЬ</div>
+          <h1>Главная</h1>
         </div>
 
-        <div class="lyrics">
-          <div class="lyrics-head">
-            <span>ТЕКСТ ТРЕКА</span>
-            <span id="lyricsStatus">—</span>
-          </div>
-          <div class="lyrics-main" id="lyricsLine">Включи трек — текст появится здесь</div>
-          <div class="lyrics-next" id="lyricsNext"></div>
+        <!-- герой: продолжить слушать / статус VK -->
+        <div class="home-hero glass" id="homeHero"></div>
+
+        <!-- быстрый доступ -->
+        <div class="quick-grid">
+          <button class="q-tile" data-home="my">
+            <span class="q-ico">♥</span>
+            <span class="q-t">МОИ ТРЕКИ</span>
+            <span class="q-s">вся музыка из VK</span>
+          </button>
+          <button class="q-tile" data-home="rec">
+            <span class="q-ico">✦</span>
+            <span class="q-t">РЕКОМЕНДАЦИИ</span>
+            <span class="q-s">подборка для тебя</span>
+          </button>
+          <button class="q-tile" data-home="wave">
+            <span class="q-ico">≈</span>
+            <span class="q-t">МОЯ ВОЛНА</span>
+            <span class="q-s">бесконечный поток</span>
+          </button>
+          <button class="q-tile" data-home="fav">
+            <span class="q-ico">★</span>
+            <span class="q-t">ИЗБРАННОЕ</span>
+            <span class="q-s">твои сохранённые</span>
+          </button>
         </div>
 
-        <div class="vol-row">
-          <span class="vol-ico">VOL</span>
-          <input type="range" id="vol" min="0" max="100" value="85">
+        <!-- статистика -->
+        <div class="stat-row" id="homeStats"></div>
+
+        <!-- рекомендации горизонтальным списком -->
+        <div class="sec-label row-between"><span>РЕКОМЕНДАЦИИ</span><button class="link-btn" data-home="rec">ВСЕ →</button></div>
+        <div class="h-scroll" id="homeRecs"><div class="empty">Нажми «ВСЕ» — подгружу подборку</div></div>
+
+        <!-- недавние слушания -->
+        <div class="sec-label row-between"><span>НЕДАВНИЕ СЛУШАНИЯ</span><button class="link-btn" data-home="history">ВСЕ →</button></div>
+        <div class="h-scroll" id="homeRecent"><div class="empty">История появится после первого трека</div></div>
+
+        <!-- баннер входа, если VK не подключён -->
+        <div class="home-vk glass" id="homeVk" hidden>
+          <div class="hv-txt">
+            <div class="hv-t">Подключи VK — и музыка появится</div>
+            <div class="v-kicker">3 СПОСОБА ВХОДА В РАЗДЕЛЕ «ЕЩЁ»</div>
+          </div>
+          <button class="solid-btn" id="btnVkHome">ВОЙТИ</button>
         </div>
       </section>
 
-      <!-- ================= SEARCH ================= -->
+      <!-- ================= ПОИСК (новый вид) ================= -->
       <section class="view" id="screen-search">
         <div class="v-head">
           <div class="v-kicker">VK MUSIC</div>
-          <h1>ПОИСК</h1>
+          <h1>Поиск</h1>
         </div>
 
-        <div class="find">
+        <div class="find glass">
+          <span class="find-ico">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          </span>
           <input id="searchInput" placeholder="Трек или артист" autocomplete="off" enterkeyhint="search">
-          <button id="btnSearch">GO</button>
+          <button id="btnSearch">НАЙТИ</button>
         </div>
+
+        <div class="find-hint" id="findHint" hidden></div>
 
         <div class="chips sticky-chips">
           <button class="chip" id="btnMyTracks"><b>♥</b> МОИ ТРЕКИ</button>
@@ -137,12 +123,12 @@
         <div class="rows" id="searchList"></div>
       </section>
 
-      <!-- ================= LIBRARY ================= -->
+      <!-- ================= МЕДИА (новый вид) ================= -->
       <section class="view" id="screen-playlists">
         <div class="v-head row">
           <div>
             <div class="v-kicker">БИБЛИОТЕКА</div>
-            <h1>МЕДИА</h1>
+            <h1>Медиа</h1>
             <p id="plCount">0 плейлистов</p>
           </div>
           <div class="head-btns">
@@ -150,12 +136,12 @@
             <button class="ghost-btn" id="btnNewPl">＋ НОВЫЙ</button>
           </div>
         </div>
-        <div class="rows" id="plList"></div>
+        <div class="pl-grid" id="plList"></div>
 
         <div class="v-head row mt">
           <div>
-            <div class="v-kicker">ОЧЕРЕДЬ</div>
-            <h1 id="queueTitle">ОЧЕРЕДЬ</h1>
+            <div class="v-kicker">СЕЙЧАС В ОЧЕРЕДИ</div>
+            <h2 id="queueTitle">Очередь</h2>
             <p id="queueMeta">Пусто</p>
           </div>
           <button class="ghost-btn" id="btnAddFile">＋ ФАЙЛ</button>
@@ -163,15 +149,15 @@
         <div class="rows" id="queueList"></div>
       </section>
 
-      <!-- ================= SETTINGS ================= -->
+      <!-- ================= ЕЩЁ (новый вид) ================= -->
       <section class="view" id="screen-settings">
         <div class="v-head">
-          <div class="v-kicker">АККАУНТ И ВХОД</div>
-          <h1>ЕЩЁ</h1>
+          <div class="v-kicker">АККАУНТ, ЗВУК, ОФОРМЛЕНИЕ</div>
+          <h1>Ещё</h1>
         </div>
 
         <div class="sec-label">ВХОД В VK — 3 СПОСОБА</div>
-        <div class="card">
+        <div class="card glass">
           <div class="line">
             <span class="badge b-vk">1</span>
             <div class="line-txt">
@@ -205,7 +191,7 @@
         </div>
 
         <div class="sec-label">ЗВУК</div>
-        <div class="card">
+        <div class="card glass">
           <div class="line">
             <span class="badge">»</span>
             <div class="line-txt">
@@ -231,11 +217,11 @@
         </div>
 
         <div class="sec-label">ОФОРМЛЕНИЕ</div>
-        <div class="card">
+        <div class="card glass">
           <div class="line col">
             <div class="line-txt">
               <div class="line-t">Тема</div>
-              <div class="line-s">Цвет интерфейса</div>
+              <div class="line-s">Цвет интерфейса — эффекты жидкого стекла перекрашиваются сразу</div>
             </div>
             <div class="themes">
               <button class="theme-dot t-pulse active" data-theme="pulse" title="Liquid"><span></span>Liquid</button>
@@ -246,7 +232,7 @@
         </div>
 
         <div class="sec-label">ИСТОЧНИКИ</div>
-        <div class="card">
+        <div class="card glass">
           <div class="line col">
             <div class="line-txt">
               <div class="line-t">Добавить по ссылке</div>
@@ -260,7 +246,7 @@
         </div>
 
         <div class="sec-label">ДИАГНОСТИКА</div>
-        <div class="card">
+        <div class="card glass">
           <div class="line col">
             <div class="line-txt">
               <div class="line-t">Состояние приложения</div>
@@ -276,15 +262,129 @@
         </div>
 
         <div class="about">
-          <div class="about-logo">▮▮</div>
-          <div class="about-name">FirmyMusic 4.5</div>
-          <div class="about-sub">LIQUID GLASS · BUILD 13</div>
+          <div class="about-logo">
+            <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <div class="about-name">FirmyMusic 4.6</div>
+          <div class="about-sub">LIQUID GLASS · BUILD 14</div>
           <div class="about-sub dim">Мобильная версия плеера FirmyPower</div>
         </div>
       </section>
 
     </main>
+
+    <!-- ================= МИНИ-ПЛЕЕР (новый) ================= -->
+    <div class="mini" id="miniBar">
+      <div class="mini-prog"><i id="miniProg"></i></div>
+      <button class="mini-cover" id="miniOpen" aria-label="Открыть плеер"><span id="miniCover">♪</span></button>
+      <button class="mini-meta" id="miniOpen2">
+        <div class="mini-title" id="miniTitle">Ничего не играет</div>
+        <div class="mini-artist" id="miniArtist">Найди трек в поиске</div>
+      </button>
+      <button class="mini-btn" id="miniPlay" aria-label="Плей / пауза"><span id="miniIcon">▶</span></button>
+      <button class="mini-btn" id="miniNext" aria-label="Следующий">⏭</button>
+    </div>
   </div>
+
+  <!-- ================= ПОЛНОЭКРАННЫЙ ПЛЕЕР (новый вид) ================= -->
+  <div class="player-ov" id="screen-player" aria-hidden="true">
+    <div class="po-scroll">
+      <div class="po-top">
+        <button class="po-x" id="btnPlayerClose" aria-label="Свернуть">
+          <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="po-kicker">
+          <span class="pulse"></span>
+          <span>СЕЙЧАС ИГРАЕТ</span>
+          <span class="tag" id="tagState">STOP</span>
+          <span class="tag" id="tagSrc">VK</span>
+        </div>
+        <button class="po-x" id="btnPlayerQueue" aria-label="Очередь">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </button>
+      </div>
+
+      <div class="p-hero">
+        <div class="art-wrap">
+          <i class="art-halo" aria-hidden="true"></i>
+          <div class="art">
+            <div class="art-frame" id="nowGlow"></div>
+            <div class="art-img" id="nowCover"><span class="art-note">♪</span></div>
+            <canvas id="spectrum" class="spectrum"></canvas>
+            <button class="heart" id="btnLike" title="В избранное"><span id="likeIcon">♡</span></button>
+            <i class="art-sheen" aria-hidden="true"></i>
+          </div>
+        </div>
+
+        <div class="p-meta">
+          <div class="meta-title" id="nowTitle">Ничего не играет</div>
+          <div class="meta-artist" id="nowArtist">Найди трек в поиске</div>
+        </div>
+
+        <div class="p-progress">
+          <span id="timeCur">0:00</span>
+          <div class="scrub">
+            <input type="range" id="seek" min="0" max="1000" value="0">
+          </div>
+          <span id="timeDur">0:00</span>
+        </div>
+
+        <div class="pad">
+          <button class="sq" id="btnShuffle" title="Перемешать"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+          <button class="sq" id="btnPrev" title="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
+          <button class="play" id="btnPlay" title="Плей / Пауза"><span id="playIcon">▶</span><i class="play-ring"></i><i class="play-ring r2"></i></button>
+          <button class="sq" id="btnNext" title="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
+          <button class="sq" id="btnRepeat" title="Повтор"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg><em id="repeatIcon"></em></button>
+        </div>
+
+        <div class="chips p-chips">
+          <button class="chip" id="btnEq"><b>EQ</b> ЭКВАЛАЙЗЕР</button>
+          <button class="chip" id="btnSpeed"><b>×</b><span id="speedLabel">1x</span></button>
+          <button class="chip" id="btnWave"><b>≈</b> МОЯ ВОЛНА</button>
+          <button class="chip" id="btnSleep"><b>☾</b><span id="sleepLabel">СОН</span></button>
+        </div>
+
+        <div class="sleep-bar" id="sleepBar" hidden>
+          <span id="sleepInfo">Таймер сна: —</span>
+          <button id="btnSleepCancel">Отмена</button>
+        </div>
+      </div>
+
+      <div class="lyrics glass">
+        <div class="lyrics-head">
+          <span>ТЕКСТ ТРЕКА</span>
+          <span id="lyricsStatus">—</span>
+        </div>
+        <div class="lyrics-main" id="lyricsLine">Включи трек — текст появится здесь</div>
+        <div class="lyrics-next" id="lyricsNext"></div>
+      </div>
+
+      <div class="vol-row glass">
+        <span class="vol-ico">VOL</span>
+        <input type="range" id="vol" min="0" max="100" value="85">
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ДОК ВКЛАДОК (новый) ================= -->
+  <nav class="segs">
+    <button class="dock-btn active" data-tab="home">
+      <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>
+      <span>ГЛАВНАЯ</span>
+    </button>
+    <button class="dock-btn" data-tab="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <span>ПОИСК</span>
+    </button>
+    <button class="dock-btn" data-tab="playlists">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
+      <span>МЕДИА</span>
+    </button>
+    <button class="dock-btn" data-tab="settings">
+      <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      <span>ЕЩЁ</span>
+    </button>
+  </nav>
 
   <!-- ================= EQ SHEET ================= -->
   <div class="sheet" id="eqBackdrop" hidden>
