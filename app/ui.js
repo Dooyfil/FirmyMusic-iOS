@@ -816,7 +816,7 @@
     renderPlaylists();
     startLyricLoop();
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='10') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='11') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
   }
   init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });

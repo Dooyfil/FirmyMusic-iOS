@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.1 (9)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.3 (11)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -208,7 +208,9 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Зеркало настроек/токена VK из UserDefaults: страница читает его как
         // fallback, если localStorage недоступен (страховка для loadHTMLString).
         let nativeStore = UserDefaults.standard.dictionary(forKey: "firmyStore") as? [String:String] ?? [:]
-        let nativeStoreLit = (try? JSONSerialization.data(withJSONObject: nativeStore, options: [.sortedKeys]))
+        let nativeStoreLit = (JSONSerialization.isValidJSONObject(nativeStore)
+            ? try? JSONSerialization.data(withJSONObject: nativeStore, options: [.sortedKeys])
+            : nil)
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let shim = WKUserScript(source: """
         window.__firmyNativeStore = \(nativeStoreLit);
@@ -524,7 +526,10 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         var payload: [String: Any] = ["ok": ok]
         payload["status"] = status
         if ok { payload["text"] = text } else { payload["error"] = error ?? "Ошибка сети" }
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        // isValidJSONObject ДО сериализации: JSONSerialization бросает
+        // NSException (его не ловит try?) на невалидных типах — страховка.
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         let js = "window.__firmyResolveFetch && window.__firmyResolveFetch(\(jsonString(id)), \(json));"
         DispatchQueue.main.async {
@@ -756,8 +761,18 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     private func jsonString(_ s: String) -> String {
-        let data = try? JSONSerialization.data(withJSONObject: s, options: [])
-        return String(data: data ?? Data("\"\"".utf8), encoding: .utf8) ?? "\"\""
+        // КРИТИЧНО: NSJSONSerialization.data(withJSONObject:) БРОСАЕТ
+        // NSException «Invalid top-level type in JSON write» на верхнеуровневой
+        // строке, а try? ловит ТОЛЬКО Swift-ошибки — ObjC-исключение его
+        // игнорирует и роняет приложение. Это и был вылет при входе: jsonString
+        // вызывается в sendFetch при КАЖДОМ ответе fetch (проверка токена, поиск).
+        // Решение: оборачиваем строку в массив — верхнеуровневый массив всегда
+        // валиден, исключений нет, экранирование делает сам сериализатор.
+        if let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+           let arr = String(data: data, encoding: .utf8), arr.count >= 2 {
+            return String(arr.dropFirst().dropLast()) // снимаем [ и ]
+        }
+        return "\"\""
     }
 }
 
