@@ -5,6 +5,16 @@
   const LS_PLAYLISTS='firmy_mobile_playlists_v1';
   const VK_API='https://api.vk.com/method';
   const VK_VER='5.131';
+  // Журнал запросов к VK: последний результат каждого вызова виден в
+  // «Диагностика» (Настройки) — без этого причина «треки не пришли»
+  // оставалась невидимой (ошибки глотались console.warn).
+  window.__fmNetLog=[];
+  function netLog(entry){
+    try{
+      window.__fmNetLog.push(entry);
+      if(window.__fmNetLog.length>12) window.__fmNetLog.shift();
+    }catch{ /* noop */ }
+  }
   const defaultSettings={
     vkAccessToken:'', vkUserId:'',
     eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
@@ -55,6 +65,22 @@
     } finally { if(t) clearTimeout(t); }
   }
   async function vkFetchJson(url){
+    // Журнал: метод, длительность, результат — видно в «Диагностике».
+    const t0 = Date.now();
+    const m = (String(url).match(/method\/([^?]+)/) || [])[1] || 'api';
+    try{
+      const r = await vkFetchJsonRaw(url);
+      netLog({ m, ms: Date.now()-t0, ok: true, info: 'JSON получен' });
+      return r;
+    }catch(e){
+      const msg = String((e && e.message) || e);
+      netLog({ m, ms: Date.now()-t0, ok: false, info: msg });
+      window.__firmyLastNetError = msg;
+      throw e;
+    }
+  }
+
+  async function vkFetchJsonRaw(url){
     // 1) Native bridge (no CORS) when running inside the iOS app — with timeout.
     const native = window.FirmyMobileNative;
     if(native && typeof native.fetchJson === 'function'){
@@ -98,10 +124,14 @@
   };
 
   async function vkRequest(method, params={}){
-    if(!settings.vkAccessToken) throw new Error('VK не подключён. Нажми «Войти в VK».');
+    if(!settings.vkAccessToken){
+      netLog({ m:method, ms:0, ok:false, info:'нет токена VK' });
+      throw new Error('VK не подключён. Нажми «Войти в VK».');
+    }
     const data = await vkFetchJson(`${VK_API}/${method}?${vkParams(params)}`);
     if(data?.error){
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
+      netLog({ m:method, ms:0, ok:false, info:'VK error '+code+': '+msg });
       if(/unknown method/i.test(msg) || code===3) throw new Error(`VK: метод ${method} недоступен для этого токена. Нужен токен с правами audio — выйди и войди заново. (${msg})`);
       if(code===5) throw new Error('VK: токен недействителен или истёк. Войди в VK заново.');
       if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio, offline.');
@@ -147,7 +177,9 @@
       return { ok:true, source:'vk', items };
     }catch(e){
       // fallback to popular/search
-      try{ return await remoteMusicSearch('топ', 'vk', limit, 0); }catch(e2){ return { ok:false, error:e.message, items:[] }; }
+      const firstErr = String((e && e.message) || e);
+      try{ return await remoteMusicSearch('топ', 'vk', limit, 0); }
+      catch(e2){ return { ok:false, error: firstErr + ' / ' + ((e2 && e2.message) || e2), items:[] }; }
     }
   }
   async function remoteMusicMyTracks(limit=100, offset=0){

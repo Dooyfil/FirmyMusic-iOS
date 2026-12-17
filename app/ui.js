@@ -9,10 +9,32 @@
   const M = window.FirmyMusic;
   const F = window.firmy;
 
+  /* ================= ловим ВСЕ ошибки JS =================
+     Раньше исключение в обработчике убивало молча: интерфейс «живой»,
+     но кнопки/списки не работают, а причина видна только в консоли,
+     до которой на телефоне не добраться. Теперь каждая ошибка
+     запоминается и показывается в «Диагностике» (Настройки). */
+  window.__fmErrors = [];
+  function fmErr(where, msg){
+    try{
+      window.__fmErrors.push(where + ': ' + msg);
+      if(window.__fmErrors.length > 30) window.__fmErrors.shift();
+    }catch{ /* noop */ }
+  }
+  window.fmErr = fmErr;
+  window.addEventListener('error', function(e){
+    fmErr('JS', String(e.message || 'ошибка') + ' @' + String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    const r = (e && e.reason) || {};
+    fmErr('Promise', r.message || String(r));
+  });
+
   const screens = ['player','search','playlists','settings'];
   let activeTab = 'player';
   let searchResults = [];
   let lastListKind = 'my'; // 'my' | 'rec' | 'search' | 'fav' | 'history'
+  let listNote = '';       // причина «список пуст» — переживает переключение вкладок
 
   /* ================= helpers ================= */
   function fmtMs(ms){ try{ return M.fmtTime(ms); }catch{ return '0:00'; } }
@@ -200,20 +222,30 @@
     showTab('search');
     $('searchList').innerHTML = '<div class="empty">Загружаю твою музыку из VK…</div>';
     let items = [];
-    try{ const res = await F.remoteMusicMyTracks(300, 0); items = res.items || []; }catch(e){ console.warn('myTracks', e); }
+    const errs = [];
+    try{ const res = await F.remoteMusicMyTracks(100, 0); items = res.items || []; }
+    catch(e){ const m = String((e && e.message) || e); errs.push('мои треки: ' + m); fmErr('myTracks', m); console.warn('myTracks', e); }
     if(!items.length){
-      try{ const r2 = await F.remoteMusicRecommendations(80); items = r2.items || []; }catch(e){ console.warn('recs', e); }
+      try{
+        const r2 = await F.remoteMusicRecommendations(80);
+        items = (r2 && r2.items) || [];
+        if(!items.length && r2 && r2.ok === false && r2.error) errs.push('рекомендации: ' + r2.error);
+      }catch(e){ const m = String((e && e.message) || e); errs.push('рекомендации: ' + m); fmErr('recs', m); console.warn('recs', e); }
     }
     searchResults = items;
     lastListKind = 'my';
-    renderSearchResults(items);
     if(items.length){
+      renderSearchResults(items);
       toast('VK подключён · загружено треков: ' + items.length);
       try{ await M.playTrack(items[0], items); showTab('player'); }
-      catch(e){ console.warn('autoplay', e); showTab('search'); }
-    } else {
-      toast('VK подключён, но треки не найдены');
+      catch(e){ const m = String((e && e.message) || e); fmErr('autoplay', m); console.warn('autoplay', e); showTab('search'); }
+      return;
     }
+    // Пусто — показываем ПРИЧИНУ, а не безликое «Ничего не найдено».
+    listNote = (errs.length ? errs.join('<br>') : 'VK ответил пустым списком треков (0 песен).') +
+      '<br><br><span class="dim">Настройки → ДИАГНОСТИКА: пришли скриншот оттуда.</span>';
+    renderSearchResults([]);
+    toast(errs.length ? ('⚠ ' + errs[0]).slice(0, 70) : 'VK: треки не найдены');
   }
 
   /* ================= ВХОД: 3 способа ================= */
@@ -469,7 +501,10 @@
       renderSearchResults(searchResults);
       return true;
     }catch(e){
-      $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>';
+      listNote = esc(String((e && e.message) || e));
+      fmErr('search', listNote);
+      searchResults = [];
+      renderSearchResults([]);
       return false;
     }
   }
@@ -481,11 +516,17 @@
     $('searchList').innerHTML = '<div class="empty">'+label+'</div>';
     try{
       const res = await fn();
+      if(res && res.ok === false && res.error && !(res.items && res.items.length)){
+        throw new Error(res.error);
+      }
       searchResults = (res && res.items) || res || [];
       renderSearchResults(searchResults);
       return true;
     }catch(e){
-      $('searchList').innerHTML = '<div class="empty">'+esc(e.message||String(e))+'</div>';
+      listNote = esc(String((e && e.message) || e));
+      fmErr('loadList:'+kind, listNote);
+      searchResults = [];
+      renderSearchResults([]);
       return false;
     }
   }
@@ -519,7 +560,13 @@
   function renderSearchResults(items){
     const host = $('searchList');
     if(!host) return;
-    if(!items || !items.length){ host.innerHTML = '<div class="empty">Ничего не найдено</div>'; return; }
+    if(!items || !items.length){
+      host.innerHTML = listNote
+        ? '<div class="empty err">⚠ Треки не загрузились<br>' + listNote + '</div>'
+        : '<div class="empty">Ничего не найдено</div>';
+      return;
+    }
+    listNote = '';
     const curId = (M.getState().currentTrack||{}).id;
     host.innerHTML = items.map((t,i)=>{
       const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
@@ -800,24 +847,106 @@
     requestAnimationFrame(tick);
   }
 
+  /* ================= ДИАГНОСТИКА (Настройки) =================
+     Одна кнопка вместо десяти скриншотов: состояние сборки, хранилища,
+     моста, токена, плейлистов, последние запросы к VK и ошибки JS. */
+  async function buildDiagnostics(){
+    const L = [];
+    const add = (k, v)=>L.push(k + ': ' + v);
+    const ver = document.documentElement.getAttribute('data-version') || '?';
+    const bld = document.documentElement.getAttribute('data-build') || '?';
+    add('Сборка', ver + ' (build ' + bld + ')');
+    add('Время', new Date().toLocaleString());
+    try{ localStorage.setItem('__fm_probe', '1'); localStorage.removeItem('__fm_probe'); add('localStorage', 'работает'); }
+    catch(e){ add('localStorage', 'НЕ РАБОТАЕТ: ' + e.message); }
+    const nativeOk = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native);
+    add('Нативный мост', nativeOk ? 'есть' : 'НЕТ (!)');
+    add('FirmyMobileNative', window.FirmyMobileNative ? Object.keys(window.FirmyMobileNative).join(', ') : 'НЕТ (!)');
+    add('Зеркало хранилища', Object.keys(window.__firmyNativeStore || {}).length + ' ключей');
+    add('firmy / FirmyMusic', (window.firmy ? 'ok' : 'НЕТ (!)') + ' / ' + (window.FirmyMusic ? 'ok' : 'НЕТ (!)'));
+    try{
+      const s = await F.getSettings();
+      const tok = String(s.vkAccessToken || '');
+      add('Токен VK', tok ? ('есть, ' + tok.length + ' симв., user_id=' + (s.vkUserId || 'пусто')) : 'НЕТ (!)');
+    }catch(e){ add('Токен VK', 'ошибка чтения: ' + ((e && e.message) || e)); }
+    try{
+      const st = M.getState();
+      add('Текущий трек', st.currentTrack ? (st.currentTrack.title + ' — ' + st.currentTrack.artist) : 'нет');
+      add('Очередь', ((st.currentQueue || []).length) + ' треков');
+    }catch(e){ add('Плеер', 'getState: ' + ((e && e.message) || e)); }
+    try{
+      const pls = await M.listPlaylists();
+      add('Плейлисты', pls.length ? pls.map(p => p.name + ' (' + (p.tracks || []).length + ')').join(', ') : 'НЕТ (!)');
+    }catch(e){ add('Плейлисты', 'ошибка: ' + ((e && e.message) || e)); }
+    const log = window.__fmNetLog || [];
+    add('Запросы к VK', log.length ? ('последние ' + Math.min(8, log.length)) : 'нет данных');
+    log.slice(-8).forEach(e => L.push('   · ' + e.m + ' → ' + (e.ok ? 'OK' : 'ОШИБКА') + ' · ' + e.ms + ' мс · ' + e.info));
+    add('Последняя сетевая ошибка', window.__firmyLastNetError || 'нет');
+    const errs = window.__fmErrors || [];
+    add('Ошибки JS', errs.length ? '' : 'нет');
+    errs.slice(-8).forEach(x => L.push('   · ' + x));
+    return L.join('\n');
+  }
+  function showDiagnostics(text){
+    const out = $('diagOut');
+    if(!out) return;
+    out.hidden = false;
+    out.textContent = text;
+    try{ out.scrollIntoView({ behavior:'smooth', block:'center' }); }catch{}
+  }
+  async function runDiagnostics(){
+    showDiagnostics('Собираю диагностику…');
+    try{ showDiagnostics(await buildDiagnostics()); }
+    catch(e){ showDiagnostics('Диагностика не собралась: ' + ((e && e.message) || e)); }
+  }
+  async function vkProbe(){
+    showDiagnostics('Проверяю VK…');
+    const lines = ['— ПРОВЕРКА VK · ' + new Date().toLocaleTimeString() + ' —'];
+    try{ const v = await F.verifyVK(); lines.push('account.get: ' + (v.ok ? ('OK, id=' + (v.userId || '?')) : ('ОШИБКА: ' + v.error))); }
+    catch(e){ lines.push('account.get: ИСКЛЮЧЕНИЕ: ' + ((e && e.message) || e)); }
+    try{ const r = await F.remoteMusicMyTracks(5, 0); const n = (r && r.items && r.items.length) || 0; lines.push('audio.get (мои треки): ' + (n ? ('OK, ' + n + ' треков') : 'OK, но 0 треков')); }
+    catch(e){ lines.push('audio.get (мои треки): ОШИБКА: ' + ((e && e.message) || e)); }
+    try{ const r = await F.remoteMusicSearch('love', 'vk', 5, 0); const n = (r && r.items && r.items.length) || 0; lines.push('audio.search: ' + (n ? ('OK, ' + n + ' треков') : 'OK, но 0 результатов')); }
+    catch(e){ lines.push('audio.search: ОШИБКА: ' + ((e && e.message) || e)); }
+    try{ showDiagnostics(lines.join('\n') + '\n\n' + await buildDiagnostics()); }
+    catch(e){ showDiagnostics(lines.join('\n')); }
+  }
+  const bd = $('btnDiag'); if(bd) bd.addEventListener('click', ()=>runDiagnostics());
+  const bv = $('btnDiagVk'); if(bv) bv.addEventListener('click', ()=>vkProbe());
+  const bc = $('btnDiagCopy'); if(bc) bc.addEventListener('click', async ()=>{
+    const out = $('diagOut');
+    const t = (out && out.textContent) || '';
+    if(!t || out.hidden){ toast('Сначала нажми «ПОКАЗАТЬ ДИАГНОСТИКУ»'); return; }
+    try{
+      if(F.copyText) await F.copyText(t);
+      else if(navigator.clipboard) await navigator.clipboard.writeText(t);
+      toast('Скопировано — вставь в чат');
+    }catch(e){ toast('Копирование недоступно: ' + ((e && e.message) || e)); }
+  });
+
   async function init(){
     let saved = null;
     try{ saved = localStorage.getItem(THEME_KEY) || localStorage.getItem('fm3-theme') || null; }catch{}
-    applyTheme(THEME_MIGRATE[saved] || saved || 'pulse');
+    try{ applyTheme(THEME_MIGRATE[saved] || saved || 'pulse'); }catch(e){ fmErr('theme', (e && e.message) || e); }
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
       const v = document.documentElement.getAttribute('data-version') || '4.1';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
-    await refreshVkStatus();
-    try{ await M.init(); }catch(e){ console.warn(e); }
-    syncAll();
-    renderPlaylists();
-    startLyricLoop();
+    // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
+    // весь init() — плейлисты/кнопки оставались пустыми без единой подсказки.
+    try{ await refreshVkStatus(); }catch(e){ fmErr('init:vkStatus', (e && e.message) || e); }
+    try{ await M.init(); }catch(e){ fmErr('init:player', (e && e.message) || e); }
+    try{ syncAll(); }catch(e){ fmErr('init:syncAll', (e && e.message) || e); }
+    try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
+    try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='11') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='12') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
+    if((window.__fmErrors || []).length){
+      toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
+    }
   }
-  init().catch(e=>{ console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
+  init().catch(e=>{ fmErr('init', (e && e.message) || e); console.error(e); toast('Ошибка запуска: '+(e.message||e)); });
 })();
