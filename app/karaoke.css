@@ -14,19 +14,19 @@
   opacity:.55;
 }
 .k-char.k-done{
-  color:rgba(255,255,255,.96);
+  color:rgba(255,255,255,.78);
   opacity:1;
-  text-shadow:0 0 10px rgba(255,255,255,.10);
+  text-shadow:none;
 }
 .k-char.k-hot{
-  color:#ffd84a;
+  color:#ffffff;
   opacity:1;
-  text-shadow:0 0 14px rgba(255,216,74,.45);
+  text-shadow:0 0 12px rgba(255,255,255,.55);
 }
 .k-char.k-word.k-hot{
-  color:#ffe16a;
+  color:#ffffff;
   opacity:1;
-  text-shadow:0 0 10px rgba(255,225,106,.55), 0 0 24px rgba(255,200,60,.28);
+  text-shadow:0 0 10px rgba(255,255,255,.6), 0 0 26px rgba(255,255,255,.3);
 }
 .k-char.k-word.k-done{
   color:rgba(255,255,255,.96);

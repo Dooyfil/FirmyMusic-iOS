@@ -1,6 +1,7 @@
 'use strict';
-/* FirmyMusic 4.6 — LIQUID GLASS UI (полный редизайн).
-   Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер + полноэкранный плеер.
+/* FirmyMusic 4.7 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+   Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
+   песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
    playbackStatus / currentQueue / wave (см. music-player.js snapshot).
    3 способа входа: (1) окно OAuth в приложении, (2) Safari + буфер обмена,
@@ -75,10 +76,8 @@
     if(name==='home') renderHome();
   }
   function openPlayer(){
-    playerOpen = true;
-    const ov = $('screen-player');
-    if(ov){ ov.classList.add('open'); ov.setAttribute('aria-hidden','false'); }
-    try{ renderLyrics(M.getState()); }catch{}
+    // 4.7: полноэкранного оверлея больше нет — плеер живёт на Главной
+    showTab('home');
   }
   function closePlayer(){
     if(!playerOpen) return;
@@ -876,160 +875,100 @@
   document.querySelectorAll('.theme-dot').forEach(b=>b.addEventListener('click', ()=>applyTheme(b.dataset.theme)));
 
   /* ============================================================
-     ГЛАВНАЯ (новая вкладка): герой, быстрый доступ, рекомендации,
-     недавние слушания, статистика, баннер входа в VK.
+     ГЛАВНАЯ 4.7: только плеер + текст песни + тихие действия
+     (мои треки / моя волна / избранное) со списком под ними.
+     Никаких плиток, статистики и мешанины.
      ============================================================ */
-  let homeRecsCache = null;
-  let homeRecsFailed = false;
-  function greeting(){
-    const h = new Date().getHours();
-    if(h < 5)  return 'ДОБРОЙ НОЧИ';
-    if(h < 12) return 'ДОБРОЕ УТРО';
-    if(h < 18) return 'ДОБРЫЙ ДЕНЬ';
-    return 'ДОБРЫЙ ВЕЧЕР';
-  }
-  function hcardHTML(t, i){
+  let homeAct = null;        // 'my' | 'fav' — открытое под действиями; null — свёрнуто
+  let homeMyCache = null;    // кэш «моих треков», чтобы не дёргать VK на каждый показ
+  let homeLoading = false;
+
+  function rowHTML(t, i, curId){
     const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
-    return '<button class="hcard" data-h="'+i+'">'+
-      '<div class="hc-cover">'+cover+'</div>'+
-      '<div class="hc-t">'+esc(t.title||'Без названия')+'</div>'+
-      '<div class="hc-s">'+esc(t.artist||'')+'</div>'+
-    '</button>';
+    const playing = t.id!=null && String(t.id)===String(curId);
+    return '<div class="row'+(playing?' playing':'')+'" data-hi="'+i+'">'+
+      '<div class="r-num">'+(i+1)+'</div>'+
+      '<div class="r-cover">'+cover+'</div>'+
+      '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
+      '<div class="r-sub">'+esc(t.artist||'')+'</div></div>'+
+      '<div class="r-dur">'+fmtSec(t.duration)+'</div>'+
+      '<button class="r-btn" data-hadd="'+i+'" title="В очередь">＋</button>'+
+    '</div>';
   }
-  function bindHCards(box, list){
-    box.querySelectorAll('[data-h]').forEach(b=>b.addEventListener('click', async ()=>{
-      const i = Number(b.getAttribute('data-h'));
-      const t = list[i]; if(!t) return;
-      try{ await M.playTrack(t, list); openPlayer(); }
-      catch(e){ toast((e && e.message) || String(e)); }
-    }));
+  function bindRows(host, items){
+    host.querySelectorAll('[data-hi]').forEach(el=>{
+      el.addEventListener('click', async (e)=>{
+        if(e.target && e.target.closest('[data-hadd]')) return;
+        const i = Number(el.getAttribute('data-hi'));
+        const track = items[i]; if(!track) return;
+        try{ await M.playTrack(track, items); showTab('home'); }
+        catch(err){ toast((err && err.message) || String(err)); }
+      });
+    });
+    host.querySelectorAll('[data-hadd]').forEach(btn=>{
+      btn.addEventListener('click', async (e)=>{
+        e.stopPropagation();
+        const i = Number(btn.getAttribute('data-hadd'));
+        const track = items[i]; if(!track) return;
+        try{ await M.addTracksToCurrent([track]); toast('Добавлено в очередь'); }
+        catch(err){ toast((err && err.message) || String(err)); }
+      });
+    });
   }
-  function lastTrackOf(){
-    const hist = (M.getListeningHistory && M.getListeningHistory()) || [];
-    return hist[0] && hist[0].track ? { track: hist[0].track, pool: hist.map(x=>x.track).filter(Boolean) } : null;
-  }
-  async function renderHome(){
-    try{ const k=$('homeKicker'); if(k) k.textContent = greeting(); }catch{}
+  function renderHome(){
+    // подсветка активного тихого действия
+    document.querySelectorAll('.act').forEach(b=>{
+      b.classList.toggle('on', !!homeAct && b.getAttribute('data-hact')===homeAct);
+    });
+    const box = $('homeList');
+    if(!box) return;
+    // «моя волна» — действие, а не список: запускает поток и ничего не рисует
+    if(!homeAct || homeAct==='wave'){ box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    const curId = (M.getState().currentTrack||{}).id;
 
-    // герой: текущий трек → последний прослушанный → приглашение
-    const hero = $('homeHero');
-    if(hero){
-      const t = (M.getState() || {}).currentTrack;
-      const last = lastTrackOf();
-      if(t){
-        const cover = artSrc(t);
-        hero.innerHTML = '<div class="hh-empty">'+
-          '<div class="hh-cover">'+(cover ? '<img src="'+esc(cover)+'" alt="">' : '♪')+'</div>'+
-          '<div class="hh-txt"><div class="hh-k">ПРОДОЛЖИТЬ</div>'+
-          '<div class="hh-t">'+esc(t.title||'')+'</div>'+
-          '<div class="hh-s">'+esc(t.artist||'')+'</div></div>'+
-          '<button class="hh-go" data-hh="open">▶</button></div>';
-      } else if(last){
-        const cover = artSrc(last.track);
-        hero.innerHTML = '<div class="hh-empty">'+
-          '<div class="hh-cover">'+(cover ? '<img src="'+esc(cover)+'" alt="">' : '♪')+'</div>'+
-          '<div class="hh-txt"><div class="hh-k">ПОСЛЕДНИЙ ТРЕК</div>'+
-          '<div class="hh-t">'+esc(last.track.title||'')+'</div>'+
-          '<div class="hh-s">'+esc(last.track.artist||'')+'</div></div>'+
-          '<button class="hh-go" data-hh="play-last">▶</button></div>';
-      } else {
-        hero.innerHTML = '<div class="hh-empty">'+
-          '<div class="hh-ico">♪</div>'+
-          '<div class="hh-txt"><div class="hh-k">FIRMY MUSIC</div>'+
-          '<div class="hh-t">Твоя музыка из VK</div>'+
-          '<div class="hh-s">Войди в VK или найди трек в Поиске</div></div></div>';
-      }
-      hero.querySelectorAll('[data-hh]').forEach(b=>b.addEventListener('click', async ()=>{
-        const mode = b.getAttribute('data-hh');
-        if(mode==='open'){ openPlayer(); return; }
-        const lt = lastTrackOf();
-        if(lt){ try{ await M.playTrack(lt.track, lt.pool); openPlayer(); }catch(e){ toast((e&&e.message)||String(e)); } }
-        else toast('История пуста — послушай музыку');
-      }));
+    if(homeAct==='fav'){
+      const items = favs.slice();
+      box.innerHTML = items.length
+        ? items.map((t,i)=>rowHTML(t,i,curId)).join('')
+        : '<div class="empty">В избранном пока пусто — жми ♡ на плеере</div>';
+      bindRows(box, items);
+      return;
     }
 
-    // статистика
-    const stats = $('homeStats');
-    if(stats){
-      const histN = ((M.getListeningHistory && M.getListeningHistory()) || []).length;
-      const qN = ((M.getState() || {}).currentQueue || []).length;
-      stats.innerHTML =
-        '<div class="stat"><b>'+favs.length+'</b><span>избранное</span></div>'+
-        '<div class="stat"><b>'+histN+'</b><span>прослушано</span></div>'+
-        '<div class="stat"><b>'+qN+'</b><span>в очереди</span></div>';
+    // мои треки (кэшируем, чтобы не дёргать VK на каждый показ Главной)
+    if(homeMyCache && homeMyCache.length){
+      box.innerHTML = homeMyCache.map((t,i)=>rowHTML(t,i,curId)).join('');
+      bindRows(box, homeMyCache);
+      return;
     }
-
-    // рекомендации (кэшируем, чтобы не дёргать VK на каждый показ)
-    const recsBox = $('homeRecs');
-    if(recsBox){
-      if(homeRecsCache && homeRecsCache.length){
-        recsBox.innerHTML = homeRecsCache.slice(0,10).map(hcardHTML).join('');
-        bindHCards(recsBox, homeRecsCache);
-      } else if(!recsBox.dataset.loading && !homeRecsFailed){
-        recsBox.dataset.loading = '1';
-        try{
-          const r = await F.remoteMusicRecommendations(20);
-          homeRecsCache = ((r && r.items) || []).filter(Boolean);
-        }catch{ homeRecsCache = []; }
-        delete recsBox.dataset.loading;
-        if(homeRecsCache && homeRecsCache.length){
-          recsBox.innerHTML = homeRecsCache.slice(0,10).map(hcardHTML).join('');
-          bindHCards(recsBox, homeRecsCache);
-        } else {
-          homeRecsFailed = true; // входа нет — не дёргаем VK на каждый показ Главной
-          recsBox.innerHTML = '<div class="empty">Рекомендации недоступны — войди в VK</div>';
-        }
-      }
-    }
-
-    // недавние слушания
-    const recBox = $('homeRecent');
-    if(recBox){
-      const hist = ((M.getListeningHistory && M.getListeningHistory()) || [])
-        .map(x=>x.track).filter(Boolean).slice(0,10);
-      if(hist.length){
-        recBox.innerHTML = hist.map(hcardHTML).join('');
-        bindHCards(recBox, hist);
-      } else {
-        recBox.innerHTML = '<div class="empty">История появится после первого трека</div>';
-      }
-    }
-
-    // баннер входа
-    const hv = $('homeVk');
-    if(hv){
-      try{ const s = await F.getVKStatus(); hv.hidden = !!s.connected; }
-      catch{ hv.hidden = true; }
-    }
+    if(homeLoading) return;
+    homeLoading = true;
+    box.innerHTML = '<div class="empty">Загружаю мои треки из VK…</div>';
+    F.remoteMusicMyTracks(200,0).then(r=>{
+      homeMyCache = ((r && r.items) || r || []).filter(Boolean);
+      homeLoading = false;
+      if(homeAct==='my') renderHome();
+    }).catch(e=>{
+      homeLoading = false;
+      const m = esc(String((e && e.message) || e));
+      if(homeAct==='my') box.innerHTML = '<div class="empty err">⚠ Мои треки не загрузились<br>'+m+'</div>';
+    });
   }
 
-  // плитки быстрого доступа + ссылки «ВСЕ →»
-  document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click', ()=>{
-    const a = b.getAttribute('data-home');
-    if(a==='my'){ showTab('search'); loadList('my', ()=>F.remoteMusicMyTracks(200,0), 'Загружаю мои треки…'); }
-    else if(a==='rec'){ showTab('search'); loadList('rec', ()=>F.remoteMusicRecommendations(60), 'Загружаю рекомендации…'); }
-    else if(a==='fav'){
-      showTab('search');
-      lastListKind='fav'; searchResults = favs.slice();
-      renderSearchResults(searchResults);
-      if(!favs.length) toast('В избранном пока пусто');
+  // тихие действия под плеером: мои треки / моя волна / избранное
+  document.querySelectorAll('.act').forEach(b=>b.addEventListener('click', async ()=>{
+    const a = b.getAttribute('data-hact');
+    if(a==='wave'){
+      try{
+        if(!M.getState().wave){ await M.startWave(); toast('Моя волна запущена ≈'); }
+        homeAct = null;
+        renderHome();
+      }catch(e){ toast((e && e.message) || String(e)); }
+      return;
     }
-    else if(a==='history'){
-      showTab('search');
-      lastListKind='history';
-      const h = (M.getListeningHistory && M.getListeningHistory()) || [];
-      searchResults = h.map(x=>x.track).filter(Boolean);
-      renderSearchResults(searchResults);
-      if(!searchResults.length) toast('История пуста — послушай музыку');
-    }
-    else if(a==='wave'){
-      (async ()=>{
-        try{
-          if(!M.getState().wave){ await M.startWave(); toast('Моя волна запущена ≈'); }
-          openPlayer();
-        }catch(e){ toast((e && e.message) || String(e)); }
-      })();
-    }
+    homeAct = (homeAct===a) ? null : a; // повторное нажатие — свернуть список
+    renderHome();
   }));
 
   /* ---------- история поисковых запросов (чипы под строкой поиска) ---------- */
@@ -1190,7 +1129,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.6';
+      const v = document.documentElement.getAttribute('data-version') || '4.7';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1203,7 +1142,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='14') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='15') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

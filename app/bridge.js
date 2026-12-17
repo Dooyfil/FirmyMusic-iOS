@@ -193,6 +193,8 @@
         blessLog('✓ audio.get: OK, ' + n + ' треков · ' + sec + ' с');
         window.__fmBlessStatus = 'вылечено за ' + sec + ' с: audio.get отвечает, ' + n + ' треков';
         window.__fmBlessFixed = true;
+        window.__fmBlessAttempts = 0; // успех — сбрасываем лимит попыток
+        markAudioOk();
         return { ok:true, tracks:n };
       }catch(e){
         const m = String((e && e.message) || e);
@@ -202,6 +204,21 @@
       }
     })().finally(()=>{ blessPromise = null; });
     return blessPromise;
+  }
+
+  /* отметка «аудио работает»: пока токен умеет audio.* — повторно не лечим;
+     при error 3 отметка снимается и лечение запускается заново. */
+  function markAudioOk(){
+    window.__fmAudioOk = 1;
+    try{ localStorage.setItem('fm_audio_ok','1'); }catch{}
+  }
+  function clearAudioOk(){
+    window.__fmAudioOk = 0;
+    try{ localStorage.removeItem('fm_audio_ok'); }catch{}
+  }
+  function isAudioOk(){
+    if(window.__fmAudioOk) return true;
+    try{ return localStorage.getItem('fm_audio_ok')==='1'; }catch{ return false; }
   }
 
   async function vkRequest(method, params={}){
@@ -214,22 +231,37 @@
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
       netLog({ m:method, ms:0, ok:false, info:'VK error '+code+': '+msg });
       if(code===3 || /unknown method/i.test(msg)){
-        // Типичная причина — implicit-токен без прав audio (см. blessVk).
-        // Лечим один раз за сессию и повторяем запрос; повторно не лечим,
-        // чтобы при неудаче не уходить в бесконечный цикл.
-        if(!window.__fmBlessTried){
-          window.__fmBlessTried = 1;
+        // implicit-токен без прав audio (см. blessVk). Лечим с ПОВТОРАМИ:
+        // до 4 попыток за сессию с кулдауном 15 с — одна сетевая неудача
+        // больше не убивает музыку навсегда. После успеха даём VK секунду
+        // «дозреть» и повторяем исходный запрос.
+        clearAudioOk();
+        window.__fmBlessTried = 1;
+        const now = Date.now();
+        const attempts = window.__fmBlessAttempts || 0;
+        const lastAt = window.__fmBlessLastAt || 0;
+        if(attempts < 4 && (attempts === 0 || now - lastAt > 15000)){
+          window.__fmBlessAttempts = attempts + 1;
+          window.__fmBlessLastAt = now;
           const b = await blessVk('error 3 на ' + method);
-          if(b && b.ok) return vkRequest(method, params);
+          if(b && b.ok){
+            await new Promise(r=>setTimeout(r, 1200));
+            return vkRequest(method, params);
+          }
           const hint = b && b.error ? ' Лечение не помогло: ' + b.error + '.' : '';
-          throw new Error(`VK: метод ${method} недоступен для этого токена.${hint} (${msg})`);
+          const st = window.__fmBlessStatus ? ' (' + window.__fmBlessStatus + ').' : '';
+          throw new Error(`VK: метод ${method} недоступен для этого токена.${hint}${st} (${msg})`);
         }
-        throw new Error(`VK: метод ${method} недоступен для этого токена. (${msg})`);
+        // попытки исчерпаны — в ошибке ОБЯЗАТЕЛЬНО последний статус лечения,
+        // иначе причина «лечилось, но не помогло» невидима (жалоба 4.6)
+        const st = window.__fmBlessStatus ? ' Лечение: ' + window.__fmBlessStatus + '.' : '';
+        throw new Error(`VK: метод ${method} недоступен для этого токена.${st} (${msg})`);
       }
       if(code===5) throw new Error('VK: токен недействителен или истёк. Войди в VK заново.');
       if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio, offline.');
       throw new Error(msg);
     }
+    if(/^audio\./.test(method)) markAudioOk();
     return data?.response;
   }
   function vkArtwork(album={}){ const t=album.thumb||album.photo||{}; return t.photo_300||t.photo_600||t.photo_270||t.photo_135||album.thumb_image||null; }
@@ -507,6 +539,7 @@
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
     setVKCredentials, getVKStatus, loginVK, verifyVK, checkToken,
     blessVk, getBlessStatus:()=>({ status: window.__fmBlessStatus || 'не запускалось', log: (window.__fmBlessLog || []).slice() }),
+    audioReady: isAudioOk,
     prepareMusicSource,
     listPlaylists, createPlaylist, renamePlaylist, deletePlaylist, duplicatePlaylist,
     addMusicTracks, removeMusicTrack, clearMusicPlaylist, reorderMusicTrack, shuffleMusicPlaylist,
