@@ -505,9 +505,16 @@
     $('speedLabel').textContent = (st.speed||1)+'x';
     const sp=$('speedSelect'); if(sp) sp.value = String(st.speed||1);
 
-    const volPct = Math.round((st.volume ?? 0.85)*100);
-    const vol=$('vol');
-    if(vol && !window.__volDragging){ vol.value = volPct; vol.style.setProperty('--seek-pct', volPct+'%'); }
+        const volPct = Math.round((st.volume ?? 0.85)*100);
+    const vol=$("vol");
+    if(vol && !window.__volDragging){ vol.value = volPct; vol.style.setProperty("--seek-pct", volPct+"%"); }
+    const vol2=$("volSet");
+    if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
+    const volVal=$("volSetVal");
+    applyVolume(volPct/100);
+    if(volVal) volVal.textContent = volPct + "%";
+    // Apply actual audio volume after restoring from storage
+    applyVolume(volPct/100);ct+'%'); }
     const vol2=$('volSet');
     if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
     const volVal=$('volSetVal');
@@ -625,6 +632,7 @@
     if(vol){ vol.value = pct; vol.style.setProperty('--seek-pct', pct+'%'); }
     if(vol2){ vol2.value = pct; vol2.style.setProperty('--seek-pct', pct+'%'); }
     if(volVal) volVal.textContent = pct + '%';
+    applyVolume(pct/100);
   }
   function applyVolume(val){ M.setVolume(clamp(Number(val)||0, 0, 1)); }
   function fillRange(el){
