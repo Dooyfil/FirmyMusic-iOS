@@ -663,17 +663,43 @@
   // ---- Sources / lyrics / misc ----
   async function prepareMusicSource(source){ return String(source||''); }
   async function getLyrics(media){
+    const artist=String(media?.artist||'').trim();
+    const title=String(media?.title||'').trim();
+    if(!artist && !title) return { ok:true, found:false };
+    const toResult=(x,src)=>{
+      const synced=(x&&x.syncedLyrics)?parseLrc(x.syncedLyrics):null;
+      const plain=(x&&x.plainLyrics)?String(x.plainLyrics).split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[];
+      if((synced&&synced.length)||plain.length) return { ok:true, found:true, syncedLines:synced, plainLines:plain, source:src };
+      return null;
+    };
+    // 1) LRCLIB — точное совпадение (artist + track + album)
     try{
-      const artist=encodeURIComponent(media?.artist||''); const title=encodeURIComponent(media?.title||'');
-      if(!artist && !title) return { ok:true, found:false };
-      // LRCLIB
-      const r=await netFetchText(`https://lrclib.net/api/search?artist_name=${artist}&track_name=${title}`, {timeout:9000});
-      if(r.ok){ const list=JSON.parse(r.text); const best=(Array.isArray(list)?list:[]).find(x=>x.syncedLyrics||x.plainLyrics);
-        if(best){
-          const synced = best.syncedLyrics ? parseLrc(best.syncedLyrics) : null;
-          const plain = best.plainLyrics ? String(best.plainLyrics).split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : [];
-          return { ok:true, found:true, syncedLines:synced, plainLines:plain, source:'lrclib' };
-        }
+      const q=new URLSearchParams({ track_name:title, artist_name:artist });
+      if(media&&media.album) q.set('album_name', String(media.album));
+      const r=await netFetchText('https://lrclib.net/api/get?'+q.toString(), {timeout:9000});
+      if(r.ok){
+        let x=null; try{ x=JSON.parse(r.text); }catch{}
+        const hit=toResult(x,'lrclib'); if(hit) return hit;
+      }
+    }catch{}
+    // 2) LRCLIB — поиск: берём лучшее совпадение по.artist/title
+    try{
+      const r=await netFetchText(`https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`, {timeout:9000});
+      if(r.ok){
+        const list=JSON.parse(r.text);
+        const arr=(Array.isArray(list)?list:[]).filter(x=>x&&(x.syncedLyrics||x.plainLyrics));
+        const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+        const exact=arr.find(x=>norm(x.artist)===norm(artist)&&norm(x.trackName||x.name||title)===norm(title))||arr[0];
+        const hit=toResult(exact,'lrclib'); if(hit) return hit;
+      }
+    }catch{}
+    // 3) VK — plain-текст по lyrics_id (треки VK хранят его в audio.get)
+    try{
+      const lid=Number((media&& (media.lyricsId||media.lyrics_id))||0);
+      if(lid && settings.vkAccessToken && settings.vkAuthMethod==='password'){
+        const res=await vkRequest('audio.getLyrics',{ lyrics_id:lid });
+        const txt=String((res&&res.lyrics)||'').trim();
+        if(txt) return { ok:true, found:true, syncedLines:[], plainLines:txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean), source:'vk' };
       }
     }catch{}
     return { ok:true, found:false, source:'none' };
@@ -708,17 +734,26 @@
   function syncMediaSession(state){
     try{
       if(!('mediaSession' in navigator)) return;
-      const t=state?.track;
+      const t=state?.currentTrack||state?.track;
       if(t){
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title:t.title||'', artist:t.artist||'', album:t.album||'',
-          artwork: t.cover ? [{src:t.cover, sizes:'512x512', type:'image/jpeg'}] : []
-        });
+        // Метаданные и обработчики ставим ТОЛЬКО при смене трека — раньше
+        // это выполнялось на каждый emit (4 раза в секунду) без нужды.
+        const key=String(t.id||'')+'|'+String(t.title||'')+'|'+String(t.artist||'');
+        if(key!==window.__fmMsKey){
+          window.__fmMsKey=key;
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title:t.title||'', artist:t.artist||'', album:t.album||'',
+            artwork: t.cover ? [{src:t.cover, sizes:'512x512', type:'image/jpeg'}] : []
+          });
+        }
       }
-      navigator.mediaSession.setActionHandler('play', ()=>window.FirmyMusic?.toggle());
-      navigator.mediaSession.setActionHandler('pause', ()=>window.FirmyMusic?.toggle());
-      navigator.mediaSession.setActionHandler('previoustrack', ()=>window.FirmyMusic?.previous());
-      navigator.mediaSession.setActionHandler('nexttrack', ()=>window.FirmyMusic?.next());
+      if(!window.__fmMsHandlers){
+        window.__fmMsHandlers=1;
+        navigator.mediaSession.setActionHandler('play', ()=>window.FirmyMusic?.toggle());
+        navigator.mediaSession.setActionHandler('pause', ()=>window.FirmyMusic?.toggle());
+        navigator.mediaSession.setActionHandler('previoustrack', ()=>window.FirmyMusic?.previous());
+        navigator.mediaSession.setActionHandler('nexttrack', ()=>window.FirmyMusic?.next());
+      }
     }catch{}
   }
 

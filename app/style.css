@@ -18,7 +18,7 @@
   --a2:#c3c6ce;
   --a3:#9397a1;
   --ink:#0a0a0b;
-  --danger:#ff7d92;
+  --danger:#e6e7ea;
   --glass:linear-gradient(155deg, rgba(255,255,255,.075), rgba(255,255,255,.028));
   --glass-strong:linear-gradient(155deg, rgba(255,255,255,.12), rgba(255,255,255,.045));
   --hi:inset 0 1px 0 rgba(255,255,255,.22);
@@ -28,8 +28,8 @@
   --mono:ui-monospace,SFMono-Regular,Menlo,"Cascadia Mono",monospace;
   --dock-h:78px;
 }
-html[data-theme="sunset"]{ --a1:#e8dccd; --a2:#cbb195; --a3:#a58e73; }
-html[data-theme="ice"]{ --a1:#dde6ec; --a2:#b3c2cd; --a3:#8797a3; }
+html[data-theme="sunset"]{ --a1:#e4e4e6; --a2:#bcbcc0; --a3:#8d8d92; }
+html[data-theme="ice"]{ --a1:#eef0f2; --a2:#c9ccd0; --a3:#9aa0a6; }
 
 *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html,body{ height:100%; }
@@ -207,7 +207,7 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
 .art-frame{ position:absolute; inset:0; z-index:0; opacity:.5; filter:blur(20px) grayscale(1) brightness(1.4); transform:scale(1.25);
   background:linear-gradient(135deg, rgba(255,255,255,.35), rgba(150,154,164,.2)); transition:opacity .4s; }
 .art-img{ position:absolute; inset:0; z-index:1; display:grid; place-items:center; }
-.art-img img{ width:100%; height:100%; object-fit:cover; display:block; animation:artIn .45s cubic-bezier(.2,.9,.3,1); }
+.art-img img{ width:100%; height:100%; object-fit:cover; display:block; filter:grayscale(1) contrast(1.05); animation:artIn .45s cubic-bezier(.2,.9,.3,1); }
 @keyframes artIn{ from{ opacity:0; transform:scale(1.06);} to{ opacity:1; transform:none;} }
 .art-note{ font-size:54px; opacity:.3; color:#fff; }
 .art-sheen{
@@ -230,7 +230,7 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
   transition:transform .15s ease;
 }
 .heart:active{ transform:scale(.88); }
-.heart.on{ color:var(--danger); border-color:rgba(255,125,146,.7); box-shadow:0 0 16px -4px rgba(255,125,146,.8); }
+.heart.on{ color:#fff; border-color:rgba(255,255,255,.75); box-shadow:0 0 16px -4px rgba(255,255,255,.7); }
 
 .p-meta{ width:100%; text-align:center; margin-top:12px; min-width:0; }
 .meta-title{ font-size:22px; font-weight:850; letter-spacing:-.015em; line-height:1.2; color:#fff;
@@ -463,7 +463,7 @@ input[type=range]::-webkit-slider-thumb{
   background:linear-gradient(140deg, rgba(255,255,255,.14), rgba(255,255,255,.05));
   border:1px solid rgba(255,255,255,.18); box-shadow:var(--hi);
 }
-.r-cover img{ width:100%; height:100%; object-fit:cover; display:block; }
+.r-cover img{ width:100%; height:100%; object-fit:cover; display:block; filter:grayscale(1) contrast(1.05); }
 .r-meta{ flex:1; min-width:0; }
 .r-title{ font-size:14px; font-weight:750; color:#ececf0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .row.playing .r-title{ color:#fff; }
@@ -481,8 +481,8 @@ input[type=range]::-webkit-slider-thumb{
   border-radius:18px; font-family:var(--mono);
 }
 .empty.err{
-  color:#ffc9d2; text-align:left; border-style:solid;
-  border-color:rgba(255,125,146,.4); background:rgba(120,30,45,.22);
+  color:#ececf0; text-align:left; border-style:solid;
+  border-color:rgba(255,255,255,.38); background:rgba(255,255,255,.07);
 }
 .empty .dim{ display:block; margin-top:10px; opacity:.72; font-size:11.5px; }
 .empty .solid-btn{ margin-top:14px; }
@@ -526,7 +526,7 @@ input[type=range]::-webkit-slider-thumb{
   background:rgba(255,255,255,.08);
   border:1px solid rgba(255,255,255,.12);
 }
-.mini-cover img{ width:100%; height:100%; object-fit:cover; display:block; }
+.mini-cover img{ width:100%; height:100%; object-fit:cover; display:block; filter:grayscale(1) contrast(1.05); }
 .mini-meta{ flex:1; min-width:0; text-align:left; background:transparent; border:0; padding:0; }
 .mini-title{ font-size:13px; font-weight:800; color:#f3f4f6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .mini-artist{ font-size:11px; color:#9a9ea8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
@@ -589,7 +589,7 @@ input[type=range]::-webkit-slider-thumb{
 .ghost-btn:active{ transform:scale(.96); }
 .danger-btn{
   padding:11px 15px; border-radius:15px; font-size:12px; font-weight:900; white-space:nowrap;
-  color:#ffd9e0; background:rgba(255,125,146,.14); border:1px solid rgba(255,125,146,.45);
+  color:#f0f0f3; background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.42);
   text-transform:uppercase; letter-spacing:.05em; transition:transform .15s ease;
 }
 .danger-btn:active{ transform:scale(.96); }
@@ -622,8 +622,8 @@ input[type=range]::-webkit-slider-thumb{
 .theme-dot span{ width:34px; height:19px; border-radius:999px; display:block;
   border:1.5px solid rgba(255,255,255,.28); box-shadow:inset 0 1px 3px rgba(0,0,0,.5); }
 .theme-dot.t-pulse span{ background:linear-gradient(90deg,#f0f0f3,#a9adb7); }
-.theme-dot.t-sunset span{ background:linear-gradient(90deg,#e8dccd,#b99a78); }
-.theme-dot.t-ice span{ background:linear-gradient(90deg,#dde6ec,#9fb2bf); }
+.theme-dot.t-sunset span{ background:linear-gradient(90deg,#dcdcdf,#9c9ca2); }
+.theme-dot.t-ice span{ background:linear-gradient(90deg,#f2f3f5,#b6b9be); }
 .theme-dot.active{ border-color:rgba(255,255,255,.55); color:#fff;
   box-shadow:0 0 0 3px rgba(255,255,255,.10), var(--hi); }
 
@@ -732,17 +732,56 @@ input[type=range]::-webkit-slider-thumb{
 /* ---------- тост ---------- */
 #toast{
   position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + var(--dock-h) + 22px);
-  transform:translateX(-50%); z-index:99; max-width:84vw; text-align:center;
+  z-index:99; max-width:84vw; text-align:center;
   background:rgba(18,18,21,.94); color:#fff; padding:12px 18px; border-radius:999px;
   font-size:13px; font-weight:700; border:1px solid rgba(255,255,255,.35);
   -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
   box-shadow:0 16px 40px -16px rgba(0,0,0,.95), inset 0 1px 0 rgba(255,255,255,.22);
-  opacity:0; transition:opacity .2s ease;
+  opacity:0; transform:translateX(-50%) translateY(10px);
+  transition:opacity .2s ease, transform .3s cubic-bezier(.2,.9,.3,1);
 }
 
 .view::-webkit-scrollbar{ width:0; }
 
+/* ============================================================
+   5.0 ГЛОБАЛЬНАЯ ОБНОВКА — АНИМАЦИИ И ЭФФЕКТЫ
+   (все на transform/opacity — дёшевы для GPU, телефон не греется)
+   ============================================================ */
+/* строки списков: мягкий вход со сдвигом (стagger через --i) */
+.row{ animation:rowIn .34s cubic-bezier(.2,.9,.3,1) backwards; animation-delay:calc(min(var(--i,0), 8) * 30ms); }
+@keyframes rowIn{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
+
+/* док: иконка активной вкладки подпрыгивает */
+.dock-btn.active svg{ animation:dockPop .34s cubic-bezier(.2,.9,.3,1); }
+@keyframes dockPop{ 0%{ transform:scale(.72); } 60%{ transform:scale(1.14); } 100%{ transform:scale(1) translateY(-1px); } }
+
+/* пауза дорогих эффектов (вращение ореола blur(30px), блик), когда пауза */
+body:not(.playing) .art-halo,
+body:not(.playing) .art-sheen{ animation-play-state:paused; }
+
+/* играющий трек: обложка мягко «дышит» */
+body.playing .art{ animation:artFloat 5.5s ease-in-out infinite alternate; }
+@keyframes artFloat{ from{ transform:translateY(0); } to{ transform:translateY(-5px); } }
+
+/* активная строка списка: подсвеченная обложка */
+.row.playing .r-cover{ border-color:rgba(255,255,255,.6); box-shadow:0 0 14px -6px rgba(255,255,255,.8); }
+
+/* скелетон-шиммер для загрузки списков */
+.empty.loading{
+  background:linear-gradient(90deg, rgba(255,255,255,.04) 25%, rgba(255,255,255,.12) 45%, rgba(255,255,255,.04) 65%);
+  background-size:220% 100%; border-style:solid; color:#dfe1e6;
+  animation:skel 1.3s linear infinite;
+}
+@keyframes skel{ from{ background-position:120% 0; } to{ background-position:-120% 0; } }
+
+/* текст песни: мягкая смена строки */
+.lyrics-main{ transition:opacity .3s ease; }
+
+/* активный ореол на живом индикаторе */
+.p-live .pulse{ box-shadow:0 0 12px rgba(255,255,255,1); }
+
 @media (prefers-reduced-motion: reduce){
   .bg-aurora i, .bg-glow, .art-sheen, .art-halo, .play.is-playing{ animation:none; }
+  .row, .dock-btn.active svg, body.playing .art, .empty.loading{ animation:none; }
   *{ transition-duration:.01s; }
 }

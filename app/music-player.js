@@ -43,8 +43,8 @@
   let eq=defaultEQ();let listeners=[];let positionMs=0;let durationMs=0;let pendingSeekMs=0;let searchQuery='';let filter='all';let currentSource='';let lastError='';let hls=null;let listeningHistory=[];
   let spectrumRaf=null;let artworkCache=new Map();
 
-  function emit(){const state=snapshot();for(const cb of listeners){try{cb(state);}catch{ /* noop */ }}window.firmy?.updateMusicPlayerState?.(snapshot());}
-  function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:audio.volume,speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
+  function emit(){const state=snapshot();for(const cb of listeners){try{cb(state);}catch{ /* noop */ }}window.firmy?.updateMusicPlayerState?.(state);}
+  function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,1),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
   function currentLyric(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let cur='';for(const line of synced){if(line.timeMs<=pos)cur=line.text;else break;}return cur||(!synced.length&&lyrics.plainLines?.[0])||'';}
   function availableLyric(){return currentLyric()||lyrics.syncedLines?.[0]?.text||lyrics.plainLines?.[0]||'';}
   function currentLyricIndex(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let index=-1;for(let i=0;i<synced.length;i++){if(synced[i].timeMs<=pos)index=i;else break;}return index;}
@@ -76,7 +76,16 @@
     try{ sourceNode.connect(ctx.destination); eqBypassed=true; }catch{}
   }
   async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(audio);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
-  function applyEQ(){if(!ctx||!audioConnected)return;const e=eq;preamp.gain.value=e.enabled?Math.pow(10,clamp(e.preamp,-24,24)/20):1;stereoPanner.pan.value=clamp(e.balance,-1,1);for(let i=0;i<eqNodes.length;i++){const node=eqNodes[i];const band=e.bands?.[i]||DEFAULT_BAND;node.type=band.type||'peaking';node.frequency.value=clamp(band.frequency??EQ_FREQUENCIES[i],20,20000);node.Q.value=clamp(band.q??1.41,.1,18);node.gain.value=e.enabled&&band.enabled!==false?clamp(band.gain, -24,24):0;}if(compressor){if(e.compressor){compressor.threshold.value=clamp(e.compressorThreshold,-60,0);compressor.knee.value=12;compressor.ratio.value=clamp(e.compressorRatio,1,20);compressor.attack.value=clamp(e.compressorAttack,0,1);compressor.release.value=clamp(e.compressorRelease,.01,1);}else{compressor.threshold.value=0;compressor.knee.value=0;compressor.ratio.value=1;compressor.attack.value=.003;compressor.release.value=.25;}}if(limiter){if(e.limiter){limiter.threshold.value=-1;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.003;limiter.release.value=.1;}else{limiter.threshold.value=0;limiter.knee.value=0;limiter.ratio.value=1;}}if(outputGain)outputGain.gain.value=1;if(reverbGain)reverbGain.gain.value=clamp(e.fullness,0,1)*.45;audio.volume=clamp(e.volume,0,1);audio.playbackRate=clamp(e.speed,.25,4);audio.preservesPitch=e.preservesPitch!==false;}
+  /* Громкость: на iOS audio.volume ИГНОРИРУЕТСЯ (всегда читается 1) —
+     поэтому реальная громкость живёт в outputGain звукового графа.
+     Пока граф не создан (до первого трека) — ставим в audio.volume. */
+  function applyVolumeNodes(){
+    const v=clamp(eq.volume,0,1);
+    const graph=Boolean(ctx&&audioConnected&&outputGain&&!eqBypassed);
+    try{audio.volume=graph?1:v;}catch{ /* noop */ }
+    if(outputGain)outputGain.gain.value=graph?v:1;
+  }
+  function applyEQ(){if(!ctx||!audioConnected)return;const e=eq;preamp.gain.value=e.enabled?Math.pow(10,clamp(e.preamp,-24,24)/20):1;stereoPanner.pan.value=clamp(e.balance,-1,1);for(let i=0;i<eqNodes.length;i++){const node=eqNodes[i];const band=e.bands?.[i]||DEFAULT_BAND;node.type=band.type||'peaking';node.frequency.value=clamp(band.frequency??EQ_FREQUENCIES[i],20,20000);node.Q.value=clamp(band.q??1.41,.1,18);node.gain.value=e.enabled&&band.enabled!==false?clamp(band.gain, -24,24):0;}if(compressor){if(e.compressor){compressor.threshold.value=clamp(e.compressorThreshold,-60,0);compressor.knee.value=12;compressor.ratio.value=clamp(e.compressorRatio,1,20);compressor.attack.value=clamp(e.compressorAttack,0,1);compressor.release.value=clamp(e.compressorRelease,.01,1);}else{compressor.threshold.value=0;compressor.knee.value=0;compressor.ratio.value=1;compressor.attack.value=.003;compressor.release.value=.25;}}if(limiter){if(e.limiter){limiter.threshold.value=-1;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.003;limiter.release.value=.1;}else{limiter.threshold.value=0;limiter.knee.value=0;limiter.ratio.value=1;}}applyVolumeNodes();if(reverbGain)reverbGain.gain.value=clamp(e.fullness,0,1)*.45;audio.playbackRate=clamp(e.speed,.25,4);audio.preservesPitch=e.preservesPitch!==false;}
   async function saveEQ(){try{await window.firmy.patchSettings({musicEQ:eq});}catch{ /* noop */ }emit();}
   function setEQ(patch){eq={...eq,...patch};applyEQ();saveEQ();}
   function setBand(index,key,value){const bands=[...(eq.bands||cloneBands())];const current={...(bands[index]||{})};current[key]=value;bands[index]=current;eq={...eq,bands,preset:'custom'};applyEQ();saveEQ();}
@@ -233,7 +242,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function getRangeGain(minFreq,maxFreq){const bands=(eq.bands||[]).filter(band=>(band.frequency||0)>=minFreq&&(band.frequency||0)<maxFreq);if(!bands.length)return 0;return Math.round((bands.reduce((sum,band)=>sum+(Number(band.gain)||0),0)/bands.length)*10)/10;}
   function setRangeGain(minFreq,maxFreq,value){const bands=[...(eq.bands||cloneBands())].map(band=>{const frequency=Number(band.frequency)||0;return frequency>=minFreq&&frequency<maxFreq?{...band,gain:clamp(value,-24,24)}:{...band};});eq={...eq,bands,preset:'custom'};applyEQ();saveEQ();}
   function setBass(value){setRangeGain(20,250,value);}function setMid(value){setRangeGain(250,4000,value);}function setTreble(value){setRangeGain(4000,20001,value);}function setFullness(value){eq={...eq,fullness:clamp(value,0,1),preset:'custom'};applyEQ();saveEQ();}
-  function setVolume(value){const v=clamp(value,0,1);eq={...eq,volume:v};audio.volume=v;saveEQ();}
+  function setVolume(value){const v=clamp(value,0,1);eq={...eq,volume:v};applyVolumeNodes();saveEQ();}
   function setSpeed(value){const v=clamp(value,.25,4);eq={...eq,speed:v};audio.playbackRate=v;saveEQ();}
   function setShuffle(value){eq={...eq,shuffle:Boolean(value)};saveEQ();}
   function setRepeat(value){eq={...eq,repeat:['off','all','one'].includes(value)?value:'off'};saveEQ();}
@@ -242,8 +251,35 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function setFilter(value){filter=value||'all';emit();}
   function setLyrics(text){if(!currentTrack)return;const parsed=parseLrc(text);if(parsed.length){lyrics={ok:true,found:true,syncedLines:parsed,plainLines:parsed.map(x=>x.text),source:'manual'};currentTrack={...currentTrack,syncedLyrics:text};}else{lyrics={ok:true,found:Boolean(text),syncedLines:[],plainLines:String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};currentTrack={...currentTrack,plainLyrics:text};}emit();}
   async function refreshLyrics(force=false){if(!currentTrack)return;const key=`${currentTrack.id||''}|${currentTrack.artist||''}|${currentTrack.title||''}|${currentTrack.album||''}`;if(!force&&key===lyricsKey&&lyrics.found)return;if(force){transcriptionKey='';}lyricsKey=key;if(currentTrack.syncedLyrics){lyrics={ok:true,found:true,syncedLines:parseLrc(currentTrack.syncedLyrics),plainLines:String(currentTrack.syncedLyrics).replace(/\[[^\]]+\]/g,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}if(currentTrack.plainLyrics){lyrics={ok:true,found:true,syncedLines:[],plainLines:String(currentTrack.plainLyrics).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}try{lyrics=await window.firmy.getLyrics(currentTrack);}catch(err){lyrics={ok:false,found:false,error:err.message};}
+    normalizeLyrics();
     if(!lyrics||!lyrics.found){ scheduleTranscription(key); }
     emit();}
+
+  /* Внешние источники отдают разные форматы: LRCLIB — секунды ({time}),
+     VK — plain-текст без тайминга. Приводим всё к {timeMs,text}, иначе
+     currentLyricIndex() всегда возвращает -1 и karaoke-подсветка строки
+     не работает (баг «текст песен не синхронизируется»). */
+  function normalizeLyrics(){
+    if(!lyrics)return;
+    const raw=Array.isArray(lyrics.syncedLines)?lyrics.syncedLines:[];
+    const plain=Array.isArray(lyrics.plainLines)?lyrics.plainLines.filter(Boolean):[];
+    const norm=[];
+    for(const l of raw){
+      const text=String((l&&l.text)||'').trim(); if(!text)continue;
+      let ms=Number(l&&l.timeMs);
+      if(!Number.isFinite(ms)) ms=Math.round((Number((l&&l.time)||0))*1000);
+      norm.push({timeMs:Math.max(0,ms),text});
+    }
+    norm.sort((a,b)=>a.timeMs-b.timeMs);
+    const usable=norm.length>0 && norm[norm.length-1].timeMs>0;
+    lyrics.syncedLines=usable?norm:[];
+    if(!usable&&!plain.length&&raw.length){
+      lyrics.plainLines=raw.map(l=>String((l&&l.text)||'').trim()).filter(Boolean);
+    } else if(usable&&!plain.length){
+      lyrics.plainLines=norm.map(l=>l.text);
+    }
+    if((lyrics.plainLines||[]).length||usable) lyrics.found=true;
+  }
 
   /* Текста нет ни в одном онлайн-источнике — расшифровываем «то, что слышим».     Никогда не блокирует воспроизведение: идёт в фоне, результат подставляется
      в текст, только если пользователь всё ещё на том же треке. */
@@ -272,9 +308,46 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     }).catch(()=>{transcriptionRunning=false;lyrics={...(lyrics||{}),ok:true,found:false,transcribing:false};emit();});
   }
 
-  function startSpectrum(){if(spectrumRaf)return;function draw(){spectrumRaf=requestAnimationFrame(draw);const canvas=document.getElementById('spectrum');if(!canvas||!analyser)return;const ctx2=canvas.getContext('2d');const width=canvas.width=canvas.clientWidth*(window.devicePixelRatio||1);const height=canvas.height=canvas.clientHeight*(window.devicePixelRatio||1);ctx2.clearRect(0,0,width,height);const data=new Uint8Array(analyser.frequencyBinCount);analyser.getByteFrequencyData(data);const bars=Math.min(96,data.length);const gap=Math.max(1,width*.002);const barWidth=width/bars-gap;for(let i=0;i<bars;i++){const value=data[Math.floor(i*data.length/bars)]/255;const barHeight=value*height;const gradient=ctx2.createLinearGradient(0,height,0,height-barHeight);gradient.addColorStop(0,'#6d717a');gradient.addColorStop(.55,'#c9ccd3');gradient.addColorStop(1,'#ffffff');ctx2.fillStyle=gradient;ctx2.shadowColor='#ffffff';ctx2.shadowBlur=10;ctx2.fillRect(i*(barWidth+gap),height-barHeight,barWidth,barHeight);}ctx2.shadowBlur=0;}draw();}
+  /* Спектр: раньше — бесконечный rAF на 60fps с shadowBlur на КАЖДОМ баре
+     и пересозданием canvas каждый кадр — главный источник нагрева телефона.
+     Теперь: 30fps, размер canvas меняется только при реальном изменении,
+     бары без теней, цикл ОСТАНАВЛИВАЕТСЯ на паузе и стартует по 'play'. */
+  function stopSpectrum(){ if(spectrumRaf){ cancelAnimationFrame(spectrumRaf); spectrumRaf=null; } }
+  function startSpectrum(){
+    if(spectrumRaf) return;
+    let last=0; let freqData=null;
+    function draw(ts){
+      spectrumRaf=requestAnimationFrame(draw);
+      const canvas=document.getElementById('spectrum');
+      if(!canvas||!analyser) return;
+      if(audio.paused){ stopSpectrum(); try{ canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height); }catch{} return; }
+      if(ts-last<33) return; // ~30fps — глаз не замечает, нагрев вдвое меньше
+      last=ts;
+      const dpr=Math.min(2, window.devicePixelRatio||1);
+      const width=Math.max(1,Math.round(canvas.clientWidth*dpr));
+      const height=Math.max(1,Math.round(canvas.clientHeight*dpr));
+      if(canvas.width!==width) canvas.width=width;
+      if(canvas.height!==height) canvas.height=height;
+      const ctx2=canvas.getContext('2d');
+      ctx2.clearRect(0,0,width,height);
+      if(!freqData||freqData.length!==analyser.frequencyBinCount) freqData=new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(freqData);
+      const bars=48;
+      const gap=Math.max(1,width*.004);
+      const barWidth=Math.max(1,width/bars-gap);
+      const grad=ctx2.createLinearGradient(0,height,0,0);
+      grad.addColorStop(0,'#6d717a'); grad.addColorStop(.55,'#c9ccd3'); grad.addColorStop(1,'#ffffff');
+      ctx2.fillStyle=grad;
+      for(let i=0;i<bars;i++){
+        const value=freqData[Math.floor(i*freqData.length/bars)]/255;
+        const barHeight=Math.max(2,value*height);
+        ctx2.fillRect(i*(barWidth+gap), height-barHeight, barWidth, barHeight);
+      }
+    }
+    spectrumRaf=requestAnimationFrame(draw);
+  }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',emit);audio.addEventListener('pause',emit);audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
+  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{emit();startSpectrum();});audio.addEventListener('pause',emit);audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
 
-  window.FirmyMusic={audio,EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();audio.volume=clamp(eq.volume,0,1);audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
+  window.FirmyMusic={audio,EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
 })();

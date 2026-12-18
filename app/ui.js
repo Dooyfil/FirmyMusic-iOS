@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.79 Release — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 5.0 — ГЛОБАЛЬНАЯ ОБНОВКА: чёрно-серый стеклянный UI.
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -42,6 +42,7 @@
   let listNote = '';       // причина «список пуст» — переживает переключение вкладок
 
   /* ================= helpers ================= */
+  function setTxt(el, v){ if(!el) return; const s=String(v); if(el.textContent!==s) el.textContent=s; }
   function fmtMs(ms){ try{ return M.fmtTime(ms); }catch{ return '0:00'; } }
   function fmtSec(s){ const t=Math.max(0,Math.round(Number(s)||0)); const m=Math.floor(t/60); const r=t%60; return m+':'+String(r).padStart(2,'0'); }
   function esc(s){ return String(s??'').replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
@@ -96,8 +97,9 @@
     if(!el){ el=document.createElement('div'); el.id='toast'; document.body.appendChild(el); }
     el.textContent = msg;
     el.style.opacity = '1';
+    el.style.transform = 'translateX(-50%) translateY(0)';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(()=>{ el.style.opacity='0'; }, 2200);
+    toastTimer = setTimeout(()=>{ el.style.opacity='0'; el.style.transform='translateX(-50%) translateY(10px)'; }, 2200);
   }
   window.toast = toast;
 
@@ -291,7 +293,7 @@
 
   async function autoLoadMusic(){
     showTab('search');
-    $('searchList').innerHTML = '<div class="empty">Загружаю твою музыку из VK…</div>';
+    $('searchList').innerHTML = '<div class="empty loading">Загружаю твою музыку из VK…</div>';
     let items = [];
     const errs = [];
     try{ const res = await F.remoteMusicMyTracks(100, 0); items = res.items || []; }
@@ -461,71 +463,84 @@
     if($('nowTitle').textContent !== title){
       const box=$('nowCover'); box.style.animation='none'; void box.offsetHeight; box.style.animation='';
     }
-    $('nowTitle').textContent = title;
-    $('nowArtist').textContent = artist;
+    setTxt($('nowTitle'), title);
+    setTxt($('nowArtist'), artist);
 
     const cover = artSrc(t) || (typeof st.artwork==='string' ? st.artwork : null);
     const cov = $('nowCover');
+    const g = $('nowGlow');
     if(cover){
       if(cov.dataset.src !== cover){
         cov.innerHTML = '<img src="'+esc(cover)+'" alt="">';
         cov.dataset.src = cover;
       }
-      const g=$('nowGlow');
-      g.style.background = "url('"+String(cover).replace(/'/g,"\\'")+"') center/cover no-repeat";
-      g.style.opacity = '.8';
+      // свечение обновляем ТОЛЬКО при смене обложки — раньше это делалось
+      // 4 раза в секунду и заставляло WebKit перерисовывать размытый слой
+      if(g && g.dataset.src !== cover){
+        g.style.background = "url('"+String(cover).replace(/'/g,"\\'")+"') center/cover no-repeat";
+        g.style.opacity = '.8';
+        g.dataset.src = cover;
+      }
     } else {
       if(cov.dataset.src){ cov.innerHTML = '<span class="art-note">♪</span>'; cov.dataset.src=''; }
-      const g=$('nowGlow');
-      g.style.background = 'linear-gradient(135deg, rgba(139,164,255,.5), rgba(95,230,255,.32))';
-      g.style.opacity = '.6';
+      if(g && g.dataset.src !== ''){
+        g.style.background = 'linear-gradient(135deg, rgba(235,236,240,.35), rgba(150,154,164,.22))';
+        g.style.opacity = '.6';
+        g.dataset.src = '';
+      }
     }
 
     const playing = isPlaying(st);
     const stopped = !t;
+    // body.playing — CSS-хук для эффектов (вращение ореола, блеск обложки,
+    // дыхание) — они же ЗАМОРАЖИВАЮТСЯ на паузе, экономя батарею.
+    document.body.classList.toggle('playing', playing);
     const playIcon = $('playIcon');
     if (playIcon) playIcon.textContent = playing ? '⏸' : '▶';
     $('btnPlay').classList.toggle('is-playing', playing);
     const scr = $('screen-player'); if(scr) scr.classList.toggle('is-playing', playing);
-    $('tagState').textContent = stopped ? 'СТОП' : (playing ? 'ИГРАЕТ' : 'ПАУЗА');
+    setTxt($('tagState'), stopped ? 'СТОП' : (playing ? 'ИГРАЕТ' : 'ПАУЗА'));
     $('tagState').classList.toggle('live', playing);
     // живая подпись шапки плеера: понятно, играет сейчас или нет
     const plabel = $('pLiveLabel');
-    if(plabel) plabel.textContent = playing ? 'СЕЙЧАС ИГРАЕТ' : (stopped ? 'НИЧЕГО НЕ ИГРАЕТ' : 'ПАУЗА');
+    if(plabel) setTxt(plabel, playing ? 'СЕЙЧАС ИГРАЕТ' : (stopped ? 'НИЧЕГО НЕ ИГРАЕТ' : 'ПАУЗА'));
     const pdot = $('pLiveDot');
     if(pdot) pdot.style.opacity = playing ? '1' : '.3';
     const pbp = $('pbPlay');
-    if(pbp) pbp.textContent = playing ? 'ПАУЗА' : 'ИГРАТЬ';
-    $('tagSrc').textContent = srcTag(t);
+    if(pbp) setTxt(pbp, playing ? 'ПАУЗА' : 'ИГРАТЬ');
+    setTxt($('tagSrc'), srcTag(t));
     $('btnShuffle').classList.toggle('active', !!st.shuffle);
     $('btnRepeat').classList.toggle('active', !!st.repeat && st.repeat!=='off');
-    $('repeatIcon').textContent = st.repeat==='one' ? '1' : '';
-    $('speedLabel').textContent = (st.speed||1)+'x';
+    setTxt($('repeatIcon'), st.repeat==='one' ? '1' : '');
+    setTxt($('speedLabel'), (st.speed||1)+'x');
     const sp=$('speedSelect'); if(sp) sp.value = String(st.speed||1);
 
     const volPct = Math.round((st.volume ?? 0.85)*100);
     const vol=$("vol");
-    if(vol && !window.__volDragging){ vol.value = volPct; vol.style.setProperty("--seek-pct", volPct+"%"); }
+    // флаг перетаскивания — У КАЖДОГО слайдера свой: раньше общий
+    // __volDragging залипал и второй слайдер переставал обновляться
+    if(vol && !vol._dragging){ vol.value = volPct; vol.style.setProperty("--seek-pct", volPct+"%"); }
     const vol2=$("volSet");
-    if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
+    if(vol2 && !vol2._dragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
     const volVal=$("volSetVal");
-    if(volVal) volVal.textContent = volPct + "%";
+    if(volVal) setTxt(volVal, volPct + "%");
     // НЕ вызываем applyVolume здесь — громкость уже применена плеером.
     // renderNowPlaying только ОТОБРАЖАЕТ состояние, не меняет его.
 
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
-    $('timeCur').textContent = fmtMs(posMs);
-    $('timeDur').textContent = fmtMs(durMs);
+    setTxt($('timeCur'), fmtMs(posMs));
+    setTxt($('timeDur'), fmtMs(durMs));
     const seek = $('seek');
     if(seek && !seek._dragging){
-      seek.value = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
+      const sv = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
+      if(Number(seek.value)!==sv) seek.value = sv;
       seek.style.setProperty('--seek-pct', (durMs>0 ? (posMs/durMs)*100 : 0) + '%');
     }
 
     $('btnWave').classList.toggle('active', !!st.wave);
 
     const q = st.currentQueue || [];
-    const qm=$('queueMeta'); if(qm) qm.textContent = q.length ? (q.length+' треков') : 'Пусто';
+    const qm=$('queueMeta'); if(qm) setTxt(qm, q.length ? (q.length+' треков') : 'Пусто');
     renderHeart();
 
     // ---- мини-плеер ----
@@ -594,11 +609,21 @@
     }
   }
 
+  let lastMsKey = '';
   function syncAll(){
     const st = M.getState();
     renderNowPlaying(st);
     renderLyrics(st);
-    if(window.FirmyMobileBridge) window.FirmyMobileBridge.syncMediaSession(st);
+    // mediaSession — только при смене трека (раньше на каждый emit,
+    // 4 раза в секунду: создание MediaMetadata + перерегистрация хендлеров)
+    try{
+      const t = st.currentTrack;
+      const key = t ? (String(t.id||'')+'|'+String(t.title||'')+'|'+String(t.artist||'')) : '';
+      if(key !== lastMsKey){
+        lastMsKey = key;
+        if(window.FirmyMobileBridge) window.FirmyMobileBridge.syncMediaSession(st);
+      }
+    }catch{ /* noop */ }
   }
 
   /* ================= controls ================= */
@@ -638,12 +663,14 @@
     const on = (e)=>{ const pct = clamp(Number(e.target.value)||0,0,100); fillRange(e.target); syncVolumeUI(pct); };
     el.addEventListener('input', on);
     el.addEventListener('change', on);
-    ['pointerdown','touchstart','mousedown'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=true; }, {passive:true}));
-    ['pointerup','touchend','touchcancel','mouseup','mouseleave','blur'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=false; }, {passive:true}));
+    // Флаг перетаскивания — свой у каждого слайдера: пока тащишь его,
+    // renderNowPlaying не трогает ЭТОТ слайдер, второй живёт своей жизнью.
+    ['pointerdown','touchstart','mousedown'].forEach(ev=>el.addEventListener(ev, ()=>{ el._dragging=true; }, {passive:true}));
+    ['pointerup','touchend','touchcancel','mouseup','mouseleave','blur'].forEach(ev=>el.addEventListener(ev, ()=>{ el._dragging=false; }, {passive:true}));
     // Клавиатурный ввод (стрелки/Home/End) не генерирует pointer-события:
-    // сбрасываем флаг через короткий таймаут, иначе __volDragging навсегда
-    // останется true и renderNowPlaying перестанет обновлять слайдер.
-    el.addEventListener('keydown', ()=>{ clearTimeout(el._volKeyT); el._volKeyT = setTimeout(()=>{ window.__volDragging=false; }, 300); });
+    // сбрасываем флаг через короткий таймаут, иначе он навсегда останется
+    // true и слайдер перестанет обновляться от состояния плеера.
+    el.addEventListener('keydown', ()=>{ clearTimeout(el._volKeyT); el._volKeyT = setTimeout(()=>{ el._dragging=false; }, 300); });
   }
   wireVolume('vol');
   wireVolume('volSet');
@@ -677,7 +704,7 @@
     const q = $('searchInput').value.trim();
     if(!q){ toast('Введи запрос'); return false; }
     lastListKind = 'search';
-    $('searchList').innerHTML = '<div class="empty">Ищу…</div>';
+    $('searchList').innerHTML = '<div class="empty loading">Ищу…</div>';
     try{
       const res = await F.remoteMusicSearch(q, 'vk', 50, 0);
       searchResults = res.items || [];
@@ -698,7 +725,7 @@
 
   async function loadList(kind, fn, label){
     lastListKind = kind;
-    $('searchList').innerHTML = '<div class="empty">'+label+'</div>';
+    $('searchList').innerHTML = '<div class="empty loading">'+label+'</div>';
     try{
       const res = await fn();
       if(res && res.ok === false && res.error && !(res.items && res.items.length)){
@@ -757,7 +784,7 @@
     host.innerHTML = items.map((t,i)=>{
       const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
       const playing = t.id!=null && String(t.id)===String(curId);
-      return '<div class="row'+(playing?' playing':'')+'" data-si="'+i+'">'+
+      return '<div class="row'+(playing?' playing':'')+'" data-si="'+i+'" style="--i:'+Math.min(i,8)+'">'+
         '<div class="r-num">'+(i+1)+'</div>'+
         '<div class="r-cover">'+cover+'</div>'+
         '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
@@ -804,7 +831,7 @@
         el.addEventListener('click', async (e)=>{
           if(e.target && e.target.closest('[data-pldel]')) return;
           await M.setPlaylist(el.getAttribute('data-pl'));
-          renderQueue();
+          renderQueue(true);
           toast('Плейлист выбран');
         });
       });
@@ -816,7 +843,7 @@
           const okc = await uiConfirm({ title:'Удалить плейлист?', text:(p&&p.name)||'', ok:'Удалить' });
           if(!okc) return;
           await M.deletePlaylist(id);
-          renderPlaylists(); renderQueue();
+          renderPlaylists(); renderQueue(true);
           toast('Плейлист удалён');
         });
       });
@@ -824,16 +851,21 @@
     renderQueue();
   }
 
-  async function renderQueue(){
+  async function renderQueue(force){
     const st = M.getState();
     const q = st.currentQueue || [];
     const curId = (st.currentTrack||{}).id;
-    const qt=$('queueTitle'); if(qt) qt.textContent = 'ОЧЕРЕДЬ';
+    const qt=$('queueTitle'); if(qt) setTxt(qt, 'ОЧЕРЕДЬ');
+    // сигнатура очереди: без изменений НЕ перерисовываем (раньше onState
+    // строил innerHTML на 200 строк 4 раза в секунду — грел телефон)
+    const sig = q.length+'|'+(curId??'')+'|'+(q.length ? (q[0]?.id??'')+'#'+(q[q.length-1]?.id??'') : '');
+    if(!force && sig===renderQueue._sig) return;
+    renderQueue._sig = sig;
     if(!q.length){ $('queueList').innerHTML = '<div class="empty">Очередь пуста. Добавь треки из поиска или файлом.</div>'; return; }
     $('queueList').innerHTML = q.slice(0,200).map((t,i)=>{
       const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
       const playing = t.id!=null && String(t.id)===String(curId);
-      return '<div class="row'+(playing?' playing':'')+'" data-qi="'+i+'">'+
+      return '<div class="row'+(playing?' playing':'')+'" data-qi="'+i+'" style="--i:'+Math.min(i,8)+'">'+
         '<div class="r-num">'+(i+1)+'</div>'+
         '<div class="r-cover">'+cover+'</div>'+
         '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
@@ -856,7 +888,7 @@
         const q2 = (M.getState().currentQueue)||[];
         const t = q2[i];
         if(t) await M.removeTrack(t.id);
-        renderQueue();
+        renderQueue(true);
       });
     });
   }
@@ -868,12 +900,12 @@
     renderPlaylists();
   });
   $('btnAddFile').addEventListener('click', async ()=>{
-    try{ await M.addFiles(); renderQueue(); toast('Файлы добавлены'); }
+    try{ await M.addFiles(); renderQueue(true); toast('Файлы добавлены'); }
     catch(e){ toast(e.message||String(e)); }
   });
   $('btnAddUrl').addEventListener('click', async ()=>{
     const url = $('urlInput').value.trim(); if(!url) return;
-    try{ await M.addUrl(url); $('urlInput').value=''; renderQueue(); toast('Добавлено'); }
+    try{ await M.addUrl(url); $('urlInput').value=''; renderQueue(true); toast('Добавлено'); }
     catch(e){ toast(e.message||String(e)); }
   });
 
@@ -1016,7 +1048,7 @@
   function rowHTML(t, i, curId){
     const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
     const playing = t.id!=null && String(t.id)===String(curId);
-    return '<div class="row'+(playing?' playing':'')+'" data-hi="'+i+'">'+
+    return '<div class="row'+(playing?' playing':'')+'" data-hi="'+i+'" style="--i:'+Math.min(i,8)+'">'+
       '<div class="r-num">'+(i+1)+'</div>'+
       '<div class="r-cover">'+cover+'</div>'+
       '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
@@ -1053,12 +1085,16 @@
     const box = $('homeList');
     if(!box) return;
     // «моя волна» — действие, а не список: запускает поток и ничего не рисует
-    if(!homeAct || homeAct==='wave'){ box.hidden = true; box.innerHTML = ''; return; }
+    if(!homeAct || homeAct==='wave'){ box.hidden = true; box.innerHTML = ''; renderHome._sig=''; return; }
     box.hidden = false;
     const curId = (M.getState().currentTrack||{}).id;
 
     if(homeAct==='fav'){
       const items = favs.slice();
+      // без изменений — не перестраиваем список (экономия CPU и анимаций)
+      const sig = 'fav|'+(curId??'')+'|'+items.length;
+      if(sig===renderHome._sig && box.children.length) return;
+      renderHome._sig = sig;
       box.innerHTML = items.length
         ? items.map((t,i)=>rowHTML(t,i,curId)).join('')
         : '<div class="empty">В избранном пока пусто — жми ♡ на плеере</div>';
@@ -1068,19 +1104,24 @@
 
     // мои треки (кэшируем, чтобы не дёргать VK на каждый показ Главной)
     if(homeMyCache && homeMyCache.length){
+      const sig = 'my|'+(curId??'')+'|'+homeMyCache.length;
+      if(sig===renderHome._sig && box.children.length) return;
+      renderHome._sig = sig;
       box.innerHTML = homeMyCache.map((t,i)=>rowHTML(t,i,curId)).join('');
       bindRows(box, homeMyCache);
       return;
     }
     if(homeLoading) return;
     homeLoading = true;
-    box.innerHTML = '<div class="empty">Загружаю мои треки из VK…</div>';
+    box.innerHTML = '<div class="empty loading">Загружаю мои треки из VK…</div>';
     F.remoteMusicMyTracks(200,0).then(r=>{
       homeMyCache = ((r && r.items) || r || []).filter(Boolean);
       homeLoading = false;
+      renderHome._sig = '';
       if(homeAct==='my') renderHome();
     }).catch(e=>{
       homeLoading = false;
+      renderHome._sig = '';
       const m = esc(String((e && e.message) || e));
       if(homeAct==='my') box.innerHTML = '<div class="empty err">⚠ Мои треки не загрузились<br>'+m+'</div>';
     });
@@ -1131,9 +1172,16 @@
 
   /* ================= state wiring ================= */
   let homeTick = false;
+  let queueTick = false;
   M.onState(()=>{
     syncAll();
-    if(activeTab==='playlists') renderQueue();
+    // очередь на вкладке Плейлисты: раньше перестраивалась на КАЖДОМ
+    // emit (4 раза в секунду) — теперь не чаще раза в 900мс и только
+    // если вкладка реально открыта
+    if(activeTab==='playlists' && !queueTick){
+      queueTick = true;
+      setTimeout(()=>{ queueTick=false; if(activeTab==='playlists') renderQueue(); }, 900);
+    }
     // главная: герой/статистика живут вместе с плеером, но не на каждое событие
     if(activeTab==='home' && !homeTick){
       homeTick = true;
@@ -1259,7 +1307,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.79';
+      const v = document.documentElement.getAttribute('data-version') || '5.0';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1271,7 +1319,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '26') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '27') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
