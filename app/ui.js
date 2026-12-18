@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.12 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.13 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -485,7 +485,8 @@
 
     const playing = isPlaying(st);
     const stopped = !t;
-    $('playIcon').textContent = playing ? '⏸' : '▶';
+    const playIcon = $('playIcon');
+    if (playIcon) playIcon.textContent = playing ? '⏸' : '▶';
     $('btnPlay').classList.toggle('is-playing', playing);
     const scr = $('screen-player'); if(scr) scr.classList.toggle('is-playing', playing);
     $('tagState').textContent = stopped ? 'СТОП' : (playing ? 'ИГРАЕТ' : 'ПАУЗА');
@@ -1251,7 +1252,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.12';
+      const v = document.documentElement.getAttribute('data-version') || '4.13';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1264,7 +1265,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '20') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '21') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
