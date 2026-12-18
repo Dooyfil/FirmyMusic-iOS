@@ -802,7 +802,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// OAuth-токены (окно/Safari/вручную) после auth.refreshToken audio.* больше
     /// не получают (VK error 3) — этот вход даёт рабочий токен сразу.
     /// 2FA: VK отвечает error=need_validation → UI просит код и повторяет с code=.
-    static func vkPasswordGrant(login: String, password: String, code: String) -> [String: Any] {
+    static func vkPasswordGrant(login: String, password: String, code: String, ua: String) -> [String: Any] {
         guard !login.isEmpty, !password.isEmpty else {
             return ["ok": false, "error": "Введи логин и пароль VK"]
         }
@@ -825,7 +825,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let url = comps.url else { return ["ok": false, "error": "не собрался URL"] }
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
-        req.setValue(kateUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let sem = DispatchSemaphore(value: 0)
         var out: (Data?, Int, String?) = (nil, 0, nil)
@@ -861,7 +861,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let code = body["code"] as? String ?? ""
         let rid = body["rid"] as? String ?? ""
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code)
+            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code, ua: kateUA)
             guard JSONSerialization.isValidJSONObject(result),
                   let data = try? JSONSerialization.data(withJSONObject: result),
                   let json = String(data: data, encoding: .utf8) else { return }
