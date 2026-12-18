@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.7 (15)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.8 (16)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -371,8 +371,15 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                     self.authPhase = "Открываю VK…"
                     self.authSessionID += 1
                     self.pendingAuthURL = url
-                    self.showAuth = true
-                    self.startAuthTimers()
+                    // Чистим куки VK ПЕРЕД каждым входом: старая сессия веб-вью
+                    // молча логинилась в удалённый/заблокированный аккаунт и
+                    // выдавала мёртвый токен (жалоба 4.7) — теперь всегда свежий
+                    // выбор аккаунта.
+                    WebPlayerModel.clearVkCookies {
+                        guard self.pendingAuthURL != nil else { return } // вход отменили, пока чистили
+                        self.showAuth = true
+                        self.startAuthTimers()
+                    }
                 }
             } else {
                 // Ссылка битая: иначе JS-промис loginVK никогда не вернётся
@@ -452,17 +459,47 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         RunLoop.main.add(t, forMode: .common)
         authScanTimer = t
-        // Watchdog: never leave the user staring at an endless spinner.
+        // Watchdog ЗАГРУЗКИ страницы: 20 с без единой загрузки → ошибка.
+        // Любая навигация сбрасывает таймер, didFinish снимает его совсем —
+        // иначе он убивал вход посреди ввода пароля/2FA и выглядел как
+        // «вечная загрузка» с бесконечным «Повторить» (жалоба 4.7).
+        armAuthWatchdog()
+        // If the sheet never produced a webview, don't spin forever.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, self.showAuth, !self.authResolved, self.authError == nil, self.authWebView == nil else { return }
+            self.failAuth("Окно VK не открылось. Нажми «Повторить» или вставь токен вручную.")
+        }
+    }
+
+    /// Таймер на загрузку страницы VK. Сбрасывается при каждой навигации
+    /// (didStartProvisionalNavigation) и отменяется после успешной загрузки
+    /// (didFinish) — пользователь может сколько угодно вводить пароль.
+    private func armAuthWatchdog() {
+        authWatchdog?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self = self, self.showAuth, !self.authResolved, self.authError == nil else { return }
             self.failAuth("VK не отвечает. Нажми «Повторить», открой VK в Safari или вставь токен вручную.")
         }
         authWatchdog = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
-        // If the sheet never produced a webview, don't spin forever.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            guard let self = self, self.showAuth, !self.authResolved, self.authError == nil, self.authWebView == nil else { return }
-            self.failAuth("Окно VK не открылось. Нажми «Повторить» или вставь токен вручную.")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
+    }
+
+    /// Удаляет куки vk.com/oauth.vk.com из общего хранилища WebView.
+    /// completion вызывается ВСЕГДА (getAllFields — надёжный колбэк).
+    static func clearVkCookies(completion: @escaping () -> Void) {
+        let store = WKWebsiteDataStore.default()
+        store.httpCookieStore.getAllCookies { cookies in
+            for c in cookies where c.domain.contains("vk.com") {
+                store.httpCookieStore.delete(c)
+            }
+            DispatchQueue.main.async { completion() }
+        }
+        // Данные сайтов VK (localStorage и пр.) чистим в фоне — вход от них не зависит.
+        store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+            let vk = records.filter { $0.displayName.lowercased().contains("vk") }
+            if !vk.isEmpty {
+                store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: vk) {}
+            }
         }
     }
 
@@ -847,13 +884,21 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === authWebView else { return }
         DispatchQueue.main.async {
-            if self.authError == nil { self.authPhase = "Загружаю VK…" }
+            if self.authError == nil {
+                self.authPhase = "Загружаю VK…"
+                // каждая новая навигация даёт странице свежие 20 с на загрузку
+                if !self.authResolved { self.armAuthWatchdog() }
+            }
         }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === authWebView else { return }
         DispatchQueue.main.async {
+            // Страница загрузилась — watchdog снят: можно спокойно вводить
+            // пароль/2FA сколько нужно, вход больше не убьют по таймеру.
+            self.authWatchdog?.cancel()
+            self.authWatchdog = nil
             if self.authError == nil { self.authPhase = "Войди в аккаунт VK и нажми «Разрешить»" }
         }
         webView.evaluateJavaScript(WebPlayerModel.pageScanJS) { result, _ in

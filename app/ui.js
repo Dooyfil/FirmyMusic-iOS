@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.7 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.8 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -289,10 +289,13 @@
     try{
       const r = await F.loginVK();
       if(r && r.ok){
-        await refreshVkStatus();
         const v = await (F.verifyVK ? F.verifyVK() : {ok:true});
+        await refreshVkStatus();
         if(v && v.ok){ toast('VK подключён ✓'); await autoLoadMusic(); }
-        else { toast(v && v.error ? ('⚠ '+v.error) : 'VK подключён'); await autoLoadMusic(); }
+        else {
+          // токен мёртв — bridge уже очистил сессию, честно сообщаем и НЕ грузим музыку
+          toast('⚠ ' + ((v && v.error) || 'Не удалось проверить VK — войди заново'));
+        }
       }
       else if(r && r.error) toast(r.error);
     }catch(e){ try{ toast((e && e.message) || String(e)); }catch{} }
@@ -1099,6 +1102,11 @@
   async function vkProbe(){
     showDiagnostics('Проверяю VK…');
     const lines = ['— ПРОВЕРКА VK · ' + new Date().toLocaleTimeString() + ' —'];
+    try{
+      const st = await F.getVKStatus();
+      const tok = (F.getSettings && F.getSettings().vkAccessToken) || '';
+      lines.push('токен: ' + (tok ? ('есть, ' + tok.length + ' симв., ' + tok.slice(0,6) + '…') : 'НЕТ') + (st.userId ? (' · id' + st.userId) : ''));
+    }catch{}
     try{ const v = await F.verifyVK(); lines.push('account.get: ' + (v.ok ? ('OK, id=' + (v.userId || '?')) : ('ОШИБКА: ' + v.error))); }
     catch(e){ lines.push('account.get: ИСКЛЮЧЕНИЕ: ' + ((e && e.message) || e)); }
     try{ const r = await F.remoteMusicMyTracks(5, 0); const n = (r && r.items && r.items.length) || 0; lines.push('audio.get (мои треки): ' + (n ? ('OK, ' + n + ' треков') : 'OK, но 0 треков')); }
@@ -1129,7 +1137,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.7';
+      const v = document.documentElement.getAttribute('data-version') || '4.8';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1142,7 +1150,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='15') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='16') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

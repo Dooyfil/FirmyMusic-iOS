@@ -230,6 +230,16 @@
     if(data?.error){
       const code=Number(data.error.error_code); const msg=data.error.error_msg||`VK error ${code}`;
       netLog({ m:method, ms:0, ok:false, info:'VK error '+code+': '+msg });
+      // МЁРТВАЯ СЕССИЯ: VK отозвал токен (error 5) или аккаунт удалён/заблокирован.
+      // Чистим состояние, чтобы UI честно показал «не подключён» и предложил
+      // войти заново, а не притворялся подключённым с токеном-трупом (жалоба 4.7).
+      if(code===5 || /deleted or banned|user authorization failed/i.test(msg)){
+        invalidateVkSession(code + ': ' + msg);
+        if(/deleted or banned/i.test(msg)){
+          throw new Error('Аккаунт VK удалён или заблокирован — войди в VK заново другим аккаунтом.');
+        }
+        throw new Error('Сессия VK истекла — токен удалён. Нажми «Войти в VK».');
+      }
       if(code===3 || /unknown method/i.test(msg)){
         // implicit-токен без прав audio (см. blessVk). Лечим с ПОВТОРАМИ:
         // до 4 попыток за сессию с кулдауном 15 с — одна сетевая неудача
@@ -263,6 +273,20 @@
     }
     if(/^audio\./.test(method)) markAudioOk();
     return data?.response;
+  }
+
+  /* Отзыв мёртвой сессии: токен удалён, UI через settings-changed обновится
+     сам (шапка → «VK не подключён»), повторные запросы пойдут с чистым
+     состоянием и понятной просьбой войти заново. */
+  function invalidateVkSession(reason){
+    if(!settings.vkAccessToken) return;
+    settings.vkAccessToken = '';
+    settings.vkUserId = '';
+    saveSettings();
+    clearAudioOk();
+    window.__fmVkDead = 1;
+    window.__fmBlessAttempts = 0;
+    netLog({ m:'session', ms:0, ok:false, info:'токен отозван: ' + (reason||'') });
   }
   function vkArtwork(album={}){ const t=album.thumb||album.photo||{}; return t.photo_300||t.photo_600||t.photo_270||t.photo_135||album.thumb_image||null; }
   function normalizeVKTrack(item={}){
@@ -328,7 +352,26 @@
       try{
         const p = window.FirmyMobileNative.openVKAuth(authUrl);
         const timeout = new Promise(res=>setTimeout(()=>res({ok:false, error:'Вход отменён (таймаут)'}), 300000));
-        return await Promise.race([p, timeout]);
+        const r = await Promise.race([p, timeout]);
+        if(r && r.ok && r.token){
+          // VK может вернуть токен удалённого/заблокированного аккаунта
+          // (старая сессия в веб-вью). Проверяем через account.get ДО доверия
+          // и НИКОГДА не оставляем мёртвый токен «подключённым» (жалоба 4.7).
+          try{
+            const resp = await vkRequestTok(r.token, 'account.get', {count:1});
+            const uid = (Array.isArray(resp) && resp[0]) ? String(resp[0].id) : '';
+            if(uid && uid !== String(settings.vkUserId||'')){ settings.vkUserId = uid; saveSettings(); }
+            return { ok:true, token:r.token, userId: uid || String(settings.vkUserId||'') };
+          }catch(ev){
+            const m = String((ev && ev.message) || ev);
+            setVKCredentials('', ''); // мёртвый токен не оставляем
+            if(/deleted or banned/i.test(m)){
+              return { ok:false, error:'VK вернул токен удалённого/заблокированного аккаунта. Попробуй войти другим аккаунтом.' };
+            }
+            return { ok:false, error:'VK не принял вход: ' + m + '. Попробуй ещё раз или вставь токен вручную.' };
+          }
+        }
+        return r || { ok:false, error:'Вход отменён' };
       }catch(e){ return {ok:false, error:e.message||String(e)}; }
     }
     // fallback: open and ask user to paste.
@@ -409,7 +452,11 @@
       const resp = await vkRequestTok(t, 'account.get', {count:1});
       const uid = Array.isArray(resp) && resp[0] ? resp[0].id : '';
       return {ok:true, token:t, userId:String(uid||'')};
-    }catch(e){ return {ok:false, error:'Токен не прошёл проверку: '+(e.message||e)}; }
+    }catch(e){
+      const m = String((e && e.message) || e);
+      if(/deleted or banned/i.test(m)) return {ok:false, error:'Аккаунт VK удалён или заблокирован — войни другим аккаунтом.'};
+      return {ok:false, error:'Токен не прошёл проверку: '+m};
+    }
   }
 
   // ---- Playlists (localStorage) ----
