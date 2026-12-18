@@ -49,7 +49,9 @@
   function availableLyric(){return currentLyric()||lyrics.syncedLines?.[0]?.text||lyrics.plainLines?.[0]||'';}
   function currentLyricIndex(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let index=-1;for(let i=0;i<synced.length;i++){if(synced[i].timeMs<=pos)index=i;else break;}return index;}
 
-  function makeImpulseResponse(){const seconds=2.4;const length=Math.floor(ctx.sampleRate*seconds);const impulse=ctx.createBuffer(2,length,ctx.sampleRate);for(let channel=0;channel<2;channel++){const data=impulse.getChannelData(channel);for(let i=0;i<length;i++){const decay=Math.pow(1-i/length,3.2);data[i]=(Math.random()*2-1)*decay*.55;}}return impulse;}
+  /* Импульс ревера: 1.1с вместо 2.4с — свёртка стала почти вдвое дешевле
+     для DSP, на слух разница не слышна (это лёгкая «полнота», не холл). */
+  function makeImpulseResponse(){const seconds=1.1;const length=Math.floor(ctx.sampleRate*seconds);const impulse=ctx.createBuffer(2,length,ctx.sampleRate);for(let channel=0;channel<2;channel++){const data=impulse.getChannelData(channel);for(let i=0;i<length;i++){const decay=Math.pow(1-i/length,3.2);data[i]=(Math.random()*2-1)*decay*.55;}}return impulse;}
   function connectEqChain(){
     if(!ctx||!sourceNode||!preamp) return;
     try{ sourceNode.disconnect(); }catch{}
@@ -62,10 +64,8 @@
       compressor.connect(limiter);
       limiter.connect(outputGain);
       outputGain.connect(analyser);
-      outputGain.connect(reverb);
-      reverb.connect(reverbGain);
-      reverbGain.connect(analyser);
       analyser.connect(ctx.destination);
+      applyReverb();
       eqBypassed=false;
       applyEQ();
     }catch(e){ /* fallback below */ }
@@ -75,7 +75,7 @@
     try{ sourceNode.disconnect(); }catch{}
     try{ sourceNode.connect(ctx.destination); eqBypassed=true; }catch{}
   }
-  async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(audio);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
+  async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(audio);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
   /* Громкость: на iOS audio.volume ИГНОРИРУЕТСЯ (всегда читается 1) —
      поэтому реальная громкость живёт в outputGain звукового графа.
      Пока граф не создан (до первого трека) — ставим в audio.volume. */
@@ -85,7 +85,24 @@
     try{audio.volume=graph?1:v;}catch{ /* noop */ }
     if(outputGain)outputGain.gain.value=graph?v:1;
   }
-  function applyEQ(){if(!ctx||!audioConnected)return;const e=eq;preamp.gain.value=e.enabled?Math.pow(10,clamp(e.preamp,-24,24)/20):1;stereoPanner.pan.value=clamp(e.balance,-1,1);for(let i=0;i<eqNodes.length;i++){const node=eqNodes[i];const band=e.bands?.[i]||DEFAULT_BAND;node.type=band.type||'peaking';node.frequency.value=clamp(band.frequency??EQ_FREQUENCIES[i],20,20000);node.Q.value=clamp(band.q??1.41,.1,18);node.gain.value=e.enabled&&band.enabled!==false?clamp(band.gain, -24,24):0;}if(compressor){if(e.compressor){compressor.threshold.value=clamp(e.compressorThreshold,-60,0);compressor.knee.value=12;compressor.ratio.value=clamp(e.compressorRatio,1,20);compressor.attack.value=clamp(e.compressorAttack,0,1);compressor.release.value=clamp(e.compressorRelease,.01,1);}else{compressor.threshold.value=0;compressor.knee.value=0;compressor.ratio.value=1;compressor.attack.value=.003;compressor.release.value=.25;}}if(limiter){if(e.limiter){limiter.threshold.value=-1;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.003;limiter.release.value=.1;}else{limiter.threshold.value=0;limiter.knee.value=0;limiter.ratio.value=1;}}applyVolumeNodes();if(reverbGain)reverbGain.gain.value=clamp(e.fullness,0,1)*.45;audio.playbackRate=clamp(e.speed,.25,4);audio.preservesPitch=e.preservesPitch!==false;}
+  /* «Полнота» (reverb): ветка с ConvolverNode подключается ТОЛЬКО когда она
+     реально нужна. Раньше свёрточная свёртка с импульсом работала ПОСТОЯННО
+     даже при fullness=0 — лишняя нагрузка на DSP весь трек. */
+  function applyReverb(){
+    if(!ctx||!reverb||!reverbGain||!outputGain||!analyser) return;
+    try{ outputGain.disconnect(reverb); }catch{}
+    try{ reverb.disconnect(reverbGain); }catch{}
+    try{ reverbGain.disconnect(analyser); }catch{}
+    if(clamp(eq.fullness,0,1) > .02){
+      try{
+        reverbGain.gain.value = clamp(eq.fullness,0,1)*.45;
+        outputGain.connect(reverb);
+        reverb.connect(reverbGain);
+        reverbGain.connect(analyser);
+      }catch{}
+    }
+  }
+  function applyEQ(){if(!ctx||!audioConnected)return;const e=eq;preamp.gain.value=e.enabled?Math.pow(10,clamp(e.preamp,-24,24)/20):1;stereoPanner.pan.value=clamp(e.balance,-1,1);for(let i=0;i<eqNodes.length;i++){const node=eqNodes[i];const band=e.bands?.[i]||DEFAULT_BAND;node.type=band.type||'peaking';node.frequency.value=clamp(band.frequency??EQ_FREQUENCIES[i],20,20000);node.Q.value=clamp(band.q??1.41,.1,18);node.gain.value=e.enabled&&band.enabled!==false?clamp(band.gain, -24,24):0;}if(compressor){if(e.compressor){compressor.threshold.value=clamp(e.compressorThreshold,-60,0);compressor.knee.value=12;compressor.ratio.value=clamp(e.compressorRatio,1,20);compressor.attack.value=clamp(e.compressorAttack,0,1);compressor.release.value=clamp(e.compressorRelease,.01,1);}else{compressor.threshold.value=0;compressor.knee.value=0;compressor.ratio.value=1;compressor.attack.value=.003;compressor.release.value=.25;}}if(limiter){if(e.limiter){limiter.threshold.value=-1;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.003;limiter.release.value=.1;}else{limiter.threshold.value=0;limiter.knee.value=0;limiter.ratio.value=1;}}applyVolumeNodes();applyReverb();audio.playbackRate=clamp(e.speed,.25,4);audio.preservesPitch=e.preservesPitch!==false;}
   async function saveEQ(){try{await window.firmy.patchSettings({musicEQ:eq});}catch{ /* noop */ }emit();}
   function setEQ(patch){eq={...eq,...patch};applyEQ();saveEQ();}
   function setBand(index,key,value){const bands=[...(eq.bands||cloneBands())];const current={...(bands[index]||{})};current[key]=value;bands[index]=current;eq={...eq,bands,preset:'custom'};applyEQ();saveEQ();}
@@ -347,7 +364,25 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     spectrumRaf=requestAnimationFrame(draw);
   }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{emit();startSpectrum();});audio.addEventListener('pause',emit);audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
+  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
+    // Пауза, пришедшая ИЗ ФОНА (iOS приглушила WebView при сворачивании
+    // приложения или блокировке экрана) — запоминаем и восстанавливаем
+    // при возврате. Пауза, нажатая пользователем на видимом экране, сюда
+    // не попадает, поэтому кнопка «пауза» работает как раньше.
+    if(typeof document!=='undefined' && document.visibilityState && document.visibilityState!=='visible' && currentTrack) window.__fmResumeOnShow=true;
+    emit();});audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
+  if(typeof document!=='undefined'){
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='hidden'){
+        stopSpectrum(); // рисование спектра в фоне — чистый расход батареи
+      } else if(window.__fmResumeOnShow && currentTrack && audio.paused){
+        // iOS приглушила звук, пока приложение было свёрнуто/экран выключен —
+        // возвращаем воспроизведение (см. обработчик 'pause' выше)
+        window.__fmResumeOnShow=false;
+        audio.play().catch(()=>{});
+      } else if(!audio.paused){ startSpectrum(); }
+    });
+  }
 
   window.FirmyMusic={audio,EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
 })();

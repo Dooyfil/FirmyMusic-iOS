@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import AVFoundation
 
 struct ContentView: View {
     @StateObject private var model = WebPlayerModel()
@@ -43,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «5.0 (27)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «5.12 (28)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -109,6 +110,48 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     override init() {
         super.init()
         WebPlayerModel.wipeOldWebData()
+        WebPlayerModel.startBackgroundAudio()
+    }
+
+    /// ФОНОВОЕ ВОСПРОИЗВЕДЕНИЕ: музыка продолжается при сворачивании
+    /// приложения (свайп вверх) и при выключении/блокировке экрана.
+    ///
+    /// Почему без этого не работало: WKWebView сам по себе не удерживает
+    /// фоновое время. iOS выделяет его только когда у приложения активна
+    /// аудиосессия категории .playback (плюс UIBackgroundModes=audio в
+    /// Info.plist — он уже включён). Без активной playback-сессии система
+    /// приглушает WebView ровно в момент ухода приложения в фон/на экран
+    /// блокировки — звук обрывается, даже если <audio> физически играет.
+    private static var audioSessionStarted = false
+    private static func startBackgroundAudio() {
+        guard !audioSessionStarted else { return }
+        audioSessionStarted = true
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+        try? session.setActive(true)
+
+        // iOS может деактивировать сессию сама: звонок, Siri, подключение
+        // наушников, возврат из background. Возвращаем её в playback.
+        let nc = NotificationCenter.default
+        let reactivate: (Notification) -> Void = { _ in
+            do { try session.setActive(true) } catch { /* noop */ }
+        }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: reactivate)
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: reactivate)
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .ended {
+                do { try session.setActive(true) } catch { /* noop */ }
+            }
+        }
+        // Прерывание на стороне наушников/CarPlay/Bluetooth: переподключаемся.
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
+                  reason == .oldDeviceUnavailable else { return }
+            do { try session.setActive(true) } catch { /* noop */ }
+        }
     }
 
     /// Удаляет всё, что может хранить старый интерфейс:
