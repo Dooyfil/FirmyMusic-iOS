@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.15 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.16 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -511,14 +511,9 @@
     const vol2=$("volSet");
     if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
     const volVal=$("volSetVal");
-    applyVolume(volPct/100);
     if(volVal) volVal.textContent = volPct + "%";
-    // Apply actual audio volume after restoring from storage
-    applyVolume(volPct/100);ct+'%'); }
-    const vol2=$('volSet');
-    if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
-    const volVal=$('volSetVal');
-    if(volVal) volVal.textContent = volPct + '%';
+    // Применяем реальную громкость после восстановления из хранилища
+    applyVolume(volPct/100);
 
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     $('timeCur').textContent = fmtMs(posMs);
@@ -1275,7 +1270,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.15';
+      const v = document.documentElement.getAttribute('data-version') || '4.16';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1288,7 +1283,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '23') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '24') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
