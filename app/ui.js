@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.10 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.11 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -173,6 +173,7 @@
           '<input class="field modal-input" placeholder="Код с картинки" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">'+
           '<div class="modal-btns">'+
             '<button class="ghost-btn m-no">Отмена</button>'+
+            '<button class="ghost-btn m-capurl">Открыть в Safari</button>'+
             '<button class="solid-btn m-yes">ПРОДОЛЖИТЬ</button>'+
           '</div>'+
         '</div>');
@@ -182,12 +183,19 @@
       const failLoad = ()=>{
         img.style.display = 'none';
         fb.style.display = 'block';
-        fb.textContent = 'Картинка капчи не пришла — открой её в браузере: ' + (imgUrl || '');
+        fb.textContent = 'Картинка капчи не пришла в приложении. Открой её в Safari и введи код.';
       };
       if(imgUrl){
         img.src = imgUrl;
         img.addEventListener('error', failLoad);
       }else failLoad();
+      // Кнопка «Открыть в Safari»: открывает URL капчи нативным мостом.
+      back.querySelector('.m-capurl').addEventListener('click', ()=>{
+        try{
+          if(window.firmy && window.firmy.openExternal) window.firmy.openExternal(imgUrl);
+          else if(imgUrl) window.open(imgUrl, '_blank');
+        }catch{}
+      });
       const done = v => { back.remove(); resolve(v); };
       back.querySelector('.m-no').addEventListener('click', ()=>done(null));
       back.querySelector('.m-yes').addEventListener('click', ()=>done(input.value.trim() || null));
@@ -1243,7 +1251,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.10';
+      const v = document.documentElement.getAttribute('data-version') || '4.11';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1256,7 +1264,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='18') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '19') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

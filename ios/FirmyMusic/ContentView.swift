@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.10 (18)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.11 (19)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -804,6 +804,29 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// 2FA: VK отвечает error=need_validation → UI просит код и повторяет с code=.
     /// Капча: VK отвечает error=need_captcha (+captcha_sid/captcha_img) → UI
     /// показывает картинку и повторяет с captcha_sid= + captcha_key=.
+    /// Картинку качаем нативно (URL доступен только VK) и отдаём data-URL —
+    /// webview в приложении может не грузить внешние изображения.
+    static func fetchCaptchaImage(urlStr: String, ua: String) -> Data? {
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        let sem = DispatchSemaphore(value: 0)
+        var out: (Data?, Int, String?) = (nil, 0, nil)
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            out = (data, (resp as? HTTPURLResponse)?.statusCode ?? 0, err?.localizedDescription)
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 20)
+        if let out = out, let d = out.0, d.count > 0 { return d }
+        return nil
+    }
+    static func captchaImageMime(data: Data) -> String {
+        let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        if data.count > 8, Array(data.prefix(8)) == png { return "image/png" }
+        if data.count > 2, data[0] == 0xFF, data[1] == 0xD8 { return "image/jpeg" }
+        return "image/png"
+    }
     static func vkPasswordGrant(login: String, password: String, code: String,
                                 captchaSid: String, captchaKey: String, ua: String) -> [String: Any] {
         guard !login.isEmpty, !password.isEmpty else {
@@ -856,9 +879,21 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // VK защищается капчей при подозрительной активности (новое
                 // устройство/частые входы). Показываем картинку и повторяем
                 // grant с captcha_sid + captcha_key — вход НЕ срываем.
+                // Картинку качаем нативно и отдаём data-URL (webview
+                // в приложении может не грузить внешние изображения).
+                let sid = (obj["captcha_sid"] as? String) ?? ""
+                let imgUrl = (obj["captcha_img"] as? String) ?? ""
+                if let data = fetchCaptchaImage(urlStr: imgUrl, ua: ua) {
+                    let mime = captchaImageMime(data: data)
+                    let b64 = data.base64EncodedString(options: [])
+                    return ["ok": false, "needCaptcha": true,
+                            "captchaSid": sid,
+                            "captchaImg": "data:" + mime + ";base64," + b64,
+                            "error": "VK запросил капчу"]
+                }
                 return ["ok": false, "needCaptcha": true,
-                        "captchaSid": (obj["captcha_sid"] as? String) ?? "",
-                        "captchaImg": (obj["captcha_img"] as? String) ?? "",
+                        "captchaSid": sid,
+                        "captchaImg": imgUrl,
                         "error": "VK запросил капчу"]
             }
             return ["ok": false, "error": (err + (desc.isEmpty ? "" : ": " + desc))]
