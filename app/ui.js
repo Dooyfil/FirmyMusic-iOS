@@ -1,11 +1,13 @@
 'use strict';
-/* FirmyMusic 4.8 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.9 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
    playbackStatus / currentQueue / wave (см. music-player.js snapshot).
-   3 способа входа: (1) окно OAuth в приложении, (2) Safari + буфер обмена,
-   (3) токен вручную. Токен ВСЕГДА проверяется через account.get ДО сохранения. */
+   4 способа входа: (1) логин+пароль (Kate direct grant — единственный
+   дающий audio.* в 2026), (2) окно OAuth, (3) Safari + буфер обмена,
+   (4) токен вручную. Токен ВСЕГДА проверяется через account.get ДО
+   сохранения, вход по паролю дополнительно доказывает audio.get. */
 (function(){
   const $ = (id)=>document.getElementById(id);
   const M = window.FirmyMusic;
@@ -310,6 +312,48 @@
   $('btnVk').addEventListener('click', doLogin);
   $('btnVk2').addEventListener('click', doLogin);
 
+  // Способ 1 — ЛОГИН И ПАРОЛЬ (Kate Mobile direct grant): единственный путь,
+  // дающий токен с правами audio.* в 2025–2026 (OAuth → error 3, см. bridge.js).
+  async function doPassLogin(){
+    const btn = $('btnPassLogin');
+    const label = $('btnPassLoginLabel');
+    const loginEl = $('passLogin'), passEl = $('passInput');
+    const login = (loginEl && loginEl.value || '').trim();
+    const pass = (passEl && passEl.value || '');
+    if(!login || !pass) return toast('Введи логин и пароль VK');
+    if(btn) btn.disabled = true;
+    if(label) label.textContent = 'ПРОВЕРЯЮ…';
+    try{
+      let r = await F.loginVKPass(login, pass, '');
+      // 2FA: VK запросил код — спрашиваем и повторяем с code=
+      if(r && !r.ok && r.needCode){
+        const code = await uiPrompt({ title:'VK запросил код подтверждения', placeholder:'Код из SMS или приложения', ok:'ПРОДОЛЖИТЬ' });
+        if(!code) return toast('Нужен код 2FA — вход отменён');
+        r = await F.loginVKPass(login, pass, code);
+      }
+      if(!r || !r.ok) return toast('⚠ ' + ((r && r.error) || 'Не удалось войти'));
+      await refreshVkStatus();
+      if(r.audioOk){
+        if(passEl) passEl.value = '';
+        toast('VK подключён ✓ (id: ' + (r.userId || '?') + ') — музыка доступна');
+        await autoLoadMusic();
+      } else {
+        // токен сохранён, но audio закрыт — честно сообщаем причину
+        toast('⚠ ' + (r.warn || 'Токен сохранён, но музыка VK недоступна'));
+      }
+    }catch(e){ try{ toast('⚠ ' + ((e && e.message) || e)); }catch{} }
+    finally{
+      if(btn) btn.disabled = false;
+      if(label) label.textContent = 'ВОЙТИ ПО ПАРОЛЮ';
+      try{ await refreshVkStatus(); }catch{}
+    }
+  }
+  const bpl = $('btnPassLogin'); if(bpl) bpl.addEventListener('click', doPassLogin);
+  const pi = $('passInput');
+  if(pi) pi.addEventListener('keydown', e=>{ if(e.key==='Enter') doPassLogin(); });
+  const pl = $('passLogin');
+  if(pl) pl.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); const p=$('passInput'); if(p) p.focus(); } });
+
   // Способ 2 — вход через Safari: открываем OAuth → пользователь копирует
   // адресную строку → возвращает и жмёт «Вставить» (или «СОХРАНИТЬ ТОКЕН»)
   const VK_OAUTH_URL = 'https://oauth.vk.com/authorize?client_id=2685278&redirect_uri=https://oauth.vk.com/blank.html&response_type=token&scope=audio,offline&display=touch&v=5.131';
@@ -389,8 +433,15 @@
     $('playIcon').textContent = playing ? '⏸' : '▶';
     $('btnPlay').classList.toggle('is-playing', playing);
     const scr = $('screen-player'); if(scr) scr.classList.toggle('is-playing', playing);
-    $('tagState').textContent = stopped ? 'STOP' : (playing ? 'PLAY' : 'PAUSE');
+    $('tagState').textContent = stopped ? 'СТОП' : (playing ? 'ИГРАЕТ' : 'ПАУЗА');
     $('tagState').classList.toggle('live', playing);
+    // живая подпись шапки плеера: понятно, играет сейчас или нет
+    const plabel = $('pLiveLabel');
+    if(plabel) plabel.textContent = playing ? 'СЕЙЧАС ИГРАЕТ' : (stopped ? 'НИЧЕГО НЕ ИГРАЕТ' : 'ПАУЗА');
+    const pdot = $('pLiveDot');
+    if(pdot) pdot.style.opacity = playing ? '1' : '.3';
+    const pbp = $('pbPlay');
+    if(pbp) pbp.textContent = playing ? 'ПАУЗА' : 'ИГРАТЬ';
     $('tagSrc').textContent = srcTag(t);
     $('btnShuffle').classList.toggle('active', !!st.shuffle);
     $('btnRepeat').classList.toggle('active', !!st.repeat && st.repeat!=='off');
@@ -403,6 +454,8 @@
     if(vol){ if(document.activeElement!==vol) vol.value = volPct; vol.style.setProperty('--seek-pct', volPct+'%'); }
     const vol2=$('volSet');
     if(vol2){ if(document.activeElement!==vol2) vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
+    const volVal=$('volSetVal');
+    if(volVal) volVal.textContent = volPct + '%';
 
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     $('timeCur').textContent = fmtMs(posMs);
@@ -1104,7 +1157,10 @@
     const lines = ['— ПРОВЕРКА VK · ' + new Date().toLocaleTimeString() + ' —'];
     try{
       const st = await F.getVKStatus();
-      const tok = (F.getSettings && F.getSettings().vkAccessToken) || '';
+      // ВАЖНО: getSettings() — async: без await здесь читался промис
+      // и строка всегда врала «токен: НЕТ» при подключённом аккаунте (баг 4.8).
+      const s = (F.getSettings && await F.getSettings()) || {};
+      const tok = String(s.vkAccessToken || '');
       lines.push('токен: ' + (tok ? ('есть, ' + tok.length + ' симв., ' + tok.slice(0,6) + '…') : 'НЕТ') + (st.userId ? (' · id' + st.userId) : ''));
     }catch{}
     try{ const v = await F.verifyVK(); lines.push('account.get: ' + (v.ok ? ('OK, id=' + (v.userId || '?')) : ('ОШИБКА: ' + v.error))); }
@@ -1137,7 +1193,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.8';
+      const v = document.documentElement.getAttribute('data-version') || '4.9';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1150,7 +1206,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='16') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='17') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

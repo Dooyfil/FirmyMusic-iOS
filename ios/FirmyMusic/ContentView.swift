@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.8 (16)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.9 (17)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -244,6 +244,23 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
               }, 40000);
             });
           },
+          // Вход по логину/паролю (Kate direct grant) — даёт токен с audio.* сразу.
+          // Возвращает {ok, token, userId} или {ok:false, needCode, error}.
+          vkPasswordGrant: function(login, pass, code) {
+            return new Promise(function(resolve){
+              var id = 'p' + Math.random().toString(36).slice(2) + Date.now();
+              window.__firmyPass = window.__firmyPass || {};
+              window.__firmyPass[id] = resolve;
+              try{ window.webkit.messageHandlers.native.postMessage({type:'vkPass', login:String(login||''), pass:String(pass||''), code:String(code||''), rid:id}); }
+              catch(e){ delete window.__firmyPass[id]; resolve({ok:false, error:String(e)}); }
+              setTimeout(function(){
+                if(window.__firmyPass && window.__firmyPass[id]){
+                  delete window.__firmyPass[id];
+                  resolve({ok:false, error:'Нативная часть не ответила за 40 с'});
+                }
+              }, 40000);
+            });
+          },
           openExternal: function(url) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
           },
@@ -406,6 +423,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             handleFetch(body: body, to: sender)
         case "vkBless":
             handleVkBless(body: body, to: sender)
+        case "vkPass":
+            handleVkPass(body: body, to: sender)
         case "vkToken":
             let token = body["token"] as? String ?? ""
             let userId = body["userId"] as? String ?? ""
@@ -775,6 +794,82 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         if newToken == token { return fail("refreshToken", "VK вернул тот же токен — лечение не сработало") }
         log.append("✓ refreshToken: токен обновлён")
         return ["ok": true, "token": newToken, "log": log]
+    }
+
+    /// Вход по логину/паролю (Kate Mobile direct grant) — в 2025–2026 ЕДИНСТВЕННЫЙ
+    /// способ получить токен с правами audio.*: grant_type=password с публичными
+    /// ключами Kate Mobile (см. vkaudiotoken: supported_clients.KATE).
+    /// OAuth-токены (окно/Safari/вручную) после auth.refreshToken audio.* больше
+    /// не получают (VK error 3) — этот вход даёт рабочий токен сразу.
+    /// 2FA: VK отвечает error=need_validation → UI просит код и повторяет с code=.
+    static func vkPasswordGrant(login: String, password: String, code: String) -> [String: Any] {
+        guard !login.isEmpty, !password.isEmpty else {
+            return ["ok": false, "error": "Введи логин и пароль VK"]
+        }
+        var comps = URLComponents(string: "https://oauth.vk.com/token")!
+        var items = [
+            URLQueryItem(name: "grant_type", value: "password"),
+            URLQueryItem(name: "client_id", value: "2685278"),
+            URLQueryItem(name: "client_secret", value: "lxhD8OD7dMsqtXIm5IUY"),
+            URLQueryItem(name: "username", value: login),
+            URLQueryItem(name: "password", value: password),
+            URLQueryItem(name: "v", value: "5.95"),
+            URLQueryItem(name: "lang", value: "en"),
+            URLQueryItem(name: "scope", value: "audio,offline"),
+        ]
+        if !code.isEmpty {
+            items.append(URLQueryItem(name: "code", value: code))
+            items.append(URLQueryItem(name: "2fa_supported", value: "1"))
+        }
+        comps.queryItems = items
+        guard let url = comps.url else { return ["ok": false, "error": "не собрался URL"] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(kateUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let sem = DispatchSemaphore(value: 0)
+        var out: (Data?, Int, String?) = (nil, 0, nil)
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            out = (data, (resp as? HTTPURLResponse)?.statusCode ?? 0, err?.localizedDescription)
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 35)
+        let (data, status, netErr) = out
+        if let netErr = netErr { return ["ok": false, "error": "Сеть: " + netErr] }
+        guard let data = data, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return ["ok": false, "error": "VK не ответил JSON (HTTP \(status))"]
+        }
+        if let err = obj["error"] as? String {
+            let desc = (obj["error_description"] as? String) ?? ""
+            if err == "need_validation" {
+                return ["ok": false, "needCode": true,
+                        "error": "VK запросил код подтверждения (2FA)"]
+            }
+            return ["ok": false, "error": (err + (desc.isEmpty ? "" : ": " + desc))]
+        }
+        guard let token = obj["access_token"] as? String, !token.isEmpty else {
+            return ["ok": false, "error": "VK не вернул access_token"]
+        }
+        let uid = (obj["user_id"] as? Int).map(String.init)
+            ?? (obj["user_id"] as? String) ?? ""
+        return ["ok": true, "token": token, "userId": uid]
+    }
+
+    private func handleVkPass(body: [String: Any], to webView: WKWebView?) {
+        let login = body["login"] as? String ?? ""
+        let pass = body["pass"] as? String ?? ""
+        let code = body["code"] as? String ?? ""
+        let rid = body["rid"] as? String ?? ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code)
+            guard JSONSerialization.isValidJSONObject(result),
+                  let data = try? JSONSerialization.data(withJSONObject: result),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            let js = "window.__firmyPassResolve && window.__firmyPassResolve(\(self.jsonString(rid)), \(json));"
+            DispatchQueue.main.async {
+                (webView ?? self.mainWebView)?.evaluateJavaScript(js, completionHandler: nil)
+            }
+        }
     }
 
     private func handleVkBless(body: [String: Any], to webView: WKWebView?) {

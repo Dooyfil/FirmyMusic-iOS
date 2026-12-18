@@ -132,6 +132,15 @@
     fn(payload || { ok:false, error:'Пустой ответ нативной части' });
   };
 
+  // callback нативной части для входа по логину/паролю (vkPass)
+  window.__firmyPassResolve = function(id, payload){
+    const map = window.__firmyPass || {};
+    const fn = map[id];
+    if(!fn) return;
+    delete map[id];
+    fn(payload || { ok:false, error:'Пустой ответ нативной части' });
+  };
+
   /* ==== ЛЕЧЕНИЕ ТОКЕНА VK ====
      VK закрыла audio.* для implicit-токенов (то, что даёт вход через
      oauth.vk.com/authorize): account.get работает, а audio.get/search/
@@ -389,6 +398,79 @@
     return { ok:true, token:settings.vkAccessToken, userId:settings.vkUserId };
   }
   function getVKStatus(){ return { connected:Boolean(settings.vkAccessToken), userId:settings.vkUserId||'' }; }
+
+  /* ==== ВХОД ПО ЛОГИНУ/ПАРОЛЮ (Kate Mobile direct grant) ====
+     VK с 2024 закрыла audio.* для OAuth-токенов: bless (checkin → receipt →
+     auth.refreshToken) обновляет токен, но audio.get/search всё равно
+     отвечает error 3 «Unknown method passed». Прямой grant_type=password
+     с публичными ключами Kate Mobile (vkaudiotoken: supported_clients.KATE)
+     — единственный путь, дающий токен с правами audio СРАЗУ.
+     Здесь: мост → account.get (мёртвый аккаунт не оставляем) →
+     audio.get как ГЛАВНОЕ доказательство → страховочный bless → сохранение. */
+  async function loginVKPass(login, pass, code){
+    login = String(login||'').trim();
+    pass = String(pass||'');
+    if(!login || !pass) return { ok:false, error:'Введи логин и пароль VK' };
+    const nat = window.FirmyMobileNative;
+    if(!nat || typeof nat.vkPasswordGrant !== 'function'){
+      return { ok:false, error:'Эта сборка без входа по паролю — обнови приложение' };
+    }
+    netLog({ m:'auth.password', ms:0, ok:true, info:'вход по логину/паролю' });
+    let r;
+    try{
+      r = await withTimeout(nat.vkPasswordGrant(login, pass, String(code||'')), 45000, 'Вход по паролю: таймаут 45 с');
+    }catch(e){
+      const m = String((e && e.message) || e);
+      netLog({ m:'auth.password', ms:0, ok:false, info:m });
+      return { ok:false, error:m };
+    }
+    if(!r || !r.ok){
+      const err = (r && r.error) || 'VK не принял вход';
+      netLog({ m:'auth.password', ms:0, ok:false, info:err });
+      if(r && r.needCode) return { ok:false, needCode:true, error:err };
+      return { ok:false, error:err };
+    }
+    const token = String(r.token || '');
+    if(token.length < 20) return { ok:false, error:'VK вернул подозрительный токен' };
+    // 1) account.get — мёртвый/удалённый аккаунт не оставляем подключённым
+    try{
+      const resp = await vkRequestTok(token, 'account.get', {count:1});
+      const uid = (Array.isArray(resp) && resp[0]) ? String(resp[0].id) : '';
+      settings.vkAccessToken = token;
+      settings.vkUserId = uid || String(r.userId || '');
+      saveSettings();
+      window.__fmVkDead = 0;
+      clearAudioOk();
+    }catch(e){
+      return { ok:false, error:'Токен не прошёл проверку: ' + ((e && e.message) || e) };
+    }
+    // 2) audio.get — ГЛАВНОЕ доказательство: весь вход существует ради audio.*
+    let audioOk = false, audioErr = '';
+    try{
+      const q = new URLSearchParams({ access_token: token, v: VK_VER, count: '1' });
+      const data = await vkFetchJson(`${VK_API}/audio.get?${q}`);
+      if(data && data.error){
+        audioErr = 'VK error ' + data.error.error_code + ': ' + (data.error.error_msg || '?');
+      } else { audioOk = true; }
+    }catch(e){ audioErr = String((e && e.message) || e); }
+    // 3) страховка: если грант не дал audio — пробуем bless (checkin → refreshToken)
+    if(!audioOk){
+      window.__fmBlessAttempts = 0;
+      const b = await blessVk('password-grant без audio: ' + audioErr);
+      if(b && b.ok) audioOk = true;
+    }
+    const uid2 = settings.vkUserId || '';
+    if(audioOk){
+      markAudioOk();
+      window.__fmBlessAttempts = 0;
+      netLog({ m:'auth.password', ms:0, ok:true, info:'audio.get OK, id=' + uid2 });
+      return { ok:true, userId:uid2, audioOk:true };
+    }
+    netLog({ m:'auth.password', ms:0, ok:false, info:'без audio: ' + audioErr });
+    return { ok:true, userId:uid2, audioOk:false,
+      warn:'Токен сохранён (id: '+(uid2||'?')+'), но VK не дал доступ к аудио: '+audioErr };
+  }
+
   function extractVkToken(raw){
     const s=String(raw||'').trim();
     if(!s) return '';
@@ -584,7 +666,7 @@
   window.firmy = {
     getSettings, patchSettings, onSettingsChanged,
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
-    setVKCredentials, getVKStatus, loginVK, verifyVK, checkToken,
+    setVKCredentials, getVKStatus, loginVK, loginVKPass, verifyVK, checkToken,
     blessVk, getBlessStatus:()=>({ status: window.__fmBlessStatus || 'не запускалось', log: (window.__fmBlessLog || []).slice() }),
     audioReady: isAudioOk,
     prepareMusicSource,
