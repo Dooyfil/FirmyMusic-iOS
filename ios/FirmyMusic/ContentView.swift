@@ -861,7 +861,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let code = body["code"] as? String ?? ""
         let rid = body["rid"] as? String ?? ""
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code, ua: kateUA)
+            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code, ua: self.kateUA)
             guard JSONSerialization.isValidJSONObject(result),
                   let data = try? JSONSerialization.data(withJSONObject: result),
                   let json = String(data: data, encoding: .utf8) else { return }
