@@ -88,8 +88,6 @@
     if(ov){ ov.classList.remove('open'); ov.setAttribute('aria-hidden','true'); }
   }
   document.querySelectorAll('.dock-btn[data-tab]').forEach(b=>b.addEventListener('click', ()=>showTab(b.dataset.tab)));
-  const pc = $('btnPlayerClose'); if(pc) pc.addEventListener('click', closePlayer);
-  const pq = $('btnPlayerQueue'); if(pq) pq.addEventListener('click', ()=>showTab('playlists'));
 
   /* ================= toast ================= */
   let toastTimer = null;
@@ -505,15 +503,15 @@
     $('speedLabel').textContent = (st.speed||1)+'x';
     const sp=$('speedSelect'); if(sp) sp.value = String(st.speed||1);
 
-        const volPct = Math.round((st.volume ?? 0.85)*100);
+    const volPct = Math.round((st.volume ?? 0.85)*100);
     const vol=$("vol");
     if(vol && !window.__volDragging){ vol.value = volPct; vol.style.setProperty("--seek-pct", volPct+"%"); }
     const vol2=$("volSet");
     if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
     const volVal=$("volSetVal");
     if(volVal) volVal.textContent = volPct + "%";
-    // Применяем реальную громкость после восстановления из хранилища
-    applyVolume(volPct/100);
+    // НЕ вызываем applyVolume здесь — громкость уже применена плеером.
+    // renderNowPlaying только ОТОБРАЖАЕТ состояние, не меняет его.
 
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     $('timeCur').textContent = fmtMs(posMs);
@@ -637,11 +635,15 @@
   }
   function wireVolume(id){
     const el=$(id); if(!el) return;
-    const on = (e)=>{ window.__volDragging = true; const pct = clamp(Number(e.target.value)||0,0,100); fillRange(e.target); syncVolumeUI(pct); applyVolume(pct/100); };
+    const on = (e)=>{ const pct = clamp(Number(e.target.value)||0,0,100); fillRange(e.target); syncVolumeUI(pct); };
     el.addEventListener('input', on);
     el.addEventListener('change', on);
     ['pointerdown','touchstart','mousedown'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=true; }, {passive:true}));
     ['pointerup','touchend','touchcancel','mouseup','mouseleave','blur'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=false; }, {passive:true}));
+    // Клавиатурный ввод (стрелки/Home/End) не генерирует pointer-события:
+    // сбрасываем флаг через короткий таймаут, иначе __volDragging навсегда
+    // останется true и renderNowPlaying перестанет обновлять слайдер.
+    el.addEventListener('keydown', ()=>{ clearTimeout(el._volKeyT); el._volKeyT = setTimeout(()=>{ window.__volDragging=false; }, 300); });
   }
   wireVolume('vol');
   wireVolume('volSet');
@@ -669,8 +671,6 @@
   const mo2=$('miniOpen2'); if(mo2) mo2.addEventListener('click', openPlayer);
   const mp=$('miniPlay'); if(mp) mp.addEventListener('click', ()=>M.toggle());
   const mn=$('miniNext'); if(mn) mn.addEventListener('click', ()=>M.next());
-  // ---- кнопка входа на Главной ----
-  const mvk=$('btnVkHome'); if(mvk) mvk.addEventListener('click', doLogin);
 
   /* ================= search ================= */
   async function doSearch(){
@@ -1142,6 +1142,7 @@
   });
 
   // позиция/время обновляются даже без событий движка
+  // (syncAll() уже вызывает renderLyrics на каждом state-событии)
   setInterval(()=>{
     const st = M.getState();
     if(!st.currentTrack) return;
@@ -1155,19 +1156,7 @@
     $('timeDur').textContent = fmtMs(durMs);
     const mpb=$('miniProg');
     if(mpb) mpb.style.width = (durMs>0 ? (posMs/durMs)*100 : 0) + '%';
-    if(playerOpen) renderLyrics(st);
   }, 500);
-
-  function startLyricLoop(){
-    const tick = ()=>{
-      try{
-        const st = M.getState();
-        if(st && st.playbackStatus==='Playing' && playerOpen) renderLyrics(st);
-      }catch{}
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
 
   /* ================= ДИАГНОСТИКА (Настройки) =================
      Одна кнопка вместо десяти скриншотов: состояние сборки, хранилища,
@@ -1281,7 +1270,6 @@
     try{ renderFindHint(); }catch(e){ fmErr('init:findHint', (e && e.message) || e); }
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
-    try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
       if(document.documentElement.getAttribute('data-build')!== '24') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
