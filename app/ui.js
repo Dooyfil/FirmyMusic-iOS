@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.14 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.15 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -507,9 +507,9 @@
 
     const volPct = Math.round((st.volume ?? 0.85)*100);
     const vol=$('vol');
-    if(vol){ if(document.activeElement!==vol) vol.value = volPct; vol.style.setProperty('--seek-pct', volPct+'%'); }
+    if(vol && !window.__volDragging){ vol.value = volPct; vol.style.setProperty('--seek-pct', volPct+'%'); }
     const vol2=$('volSet');
-    if(vol2){ if(document.activeElement!==vol2) vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
+    if(vol2 && !window.__volDragging){ vol2.value = volPct; vol2.style.setProperty('--seek-pct', volPct+'%'); }
     const volVal=$('volSetVal');
     if(volVal) volVal.textContent = volPct + '%';
 
@@ -543,6 +543,7 @@
           } else if(mc.dataset.src){ mc.innerHTML = '♪'; mc.dataset.src = ''; }
         }
         const mi=$('miniIcon'); if(mi) mi.textContent = playing ? '⏸' : '▶';
+        const miniPlay=$('miniPlay'); if(miniPlay) miniPlay.classList.toggle('is-playing', !!playing);
       }
     }
   }
@@ -618,15 +619,29 @@
   });
   $('speedSelect').addEventListener('change', e=>M.setSpeed(Number(e.target.value)||1));
 
+  function syncVolumeUI(pct){
+    pct = clamp(Math.round(Number(pct)||0), 0, 100);
+    const vol=$('vol'); const vol2=$('volSet'); const volVal=$('volSetVal');
+    if(vol){ vol.value = pct; vol.style.setProperty('--seek-pct', pct+'%'); }
+    if(vol2){ vol2.value = pct; vol2.style.setProperty('--seek-pct', pct+'%'); }
+    if(volVal) volVal.textContent = pct + '%';
+  }
   function applyVolume(val){ M.setVolume(clamp(Number(val)||0, 0, 1)); }
   function fillRange(el){
     if(!el) return;
     const max = Number(el.max)||100;
     el.style.setProperty('--seek-pct', (clamp(Number(el.value)||0,0,max)/max*100)+'%');
   }
-  $('vol').addEventListener('input', e=>{ fillRange(e.target); applyVolume(Number(e.target.value)/100); });
-  const volSet=$('volSet');
-  if(volSet) volSet.addEventListener('input', e=>{ fillRange(e.target); applyVolume(Number(e.target.value)/100); });
+  function wireVolume(id){
+    const el=$(id); if(!el) return;
+    const on = (e)=>{ window.__volDragging = true; const pct = clamp(Number(e.target.value)||0,0,100); fillRange(e.target); syncVolumeUI(pct); applyVolume(pct/100); };
+    el.addEventListener('input', on);
+    el.addEventListener('change', on);
+    ['pointerdown','touchstart','mousedown'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=true; }, {passive:true}));
+    ['pointerup','touchend','touchcancel','mouseup','mouseleave','blur'].forEach(ev=>el.addEventListener(ev, ()=>{ window.__volDragging=false; }, {passive:true}));
+  }
+  wireVolume('vol');
+  wireVolume('volSet');
 
   const seek = $('seek');
   seek.addEventListener('pointerdown', ()=>{ seek._dragging=true; });
@@ -940,11 +955,11 @@
     ).join('');
     $('eqGraph').innerHTML = EQ_UI_BANDS.map((b,i)=>{
       const g = Number(gains[i]||0);
-      const h = Math.max(6, Math.round(((g+12)/24)*100));
+      const h = Math.max(4, Math.round(((g+18)/36)*100));
       return '<div class="eq-col">'+
         '<div class="eq-val">'+(g>0?'+':'')+g.toFixed(0)+'</div>'+
-        '<div class="eq-bar-wrap"><div class="eq-bar" style="height:'+h+'%"></div></div>'+
-        '<input class="eq-slider" data-eqb="'+i+'" type="range" min="-12" max="12" step="1" value="'+g+'">'+
+        '<div class="eq-bar-wrap"><div class="eq-zero"></div><div class="eq-bar" style="height:'+h+'%"></div></div>'+
+        '<input class="eq-slider" data-eqb="'+i+'" type="range" min="-18" max="18" step="1" value="'+g+'">'+
         '<div class="eq-freq">'+b.label+'</div>'+
       '</div>';
     }).join('');
@@ -960,7 +975,7 @@
       const col = inp.closest('.eq-col');
       if(col){
         col.querySelector('.eq-val').textContent = (val>0?'+':'')+val.toFixed(0);
-        col.querySelector('.eq-bar').style.height = Math.max(6, Math.round(((val+12)/24)*100))+'%';
+        col.querySelector('.eq-bar').style.height = Math.max(4, Math.round(((val+18)/36)*100))+'%';
       }
       $('eqPresetName').textContent = 'Свой';
       $('eqPresets').querySelectorAll('[data-eqp]').forEach(b=>b.classList.remove('active'));
@@ -1252,7 +1267,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.14';
+      const v = document.documentElement.getAttribute('data-version') || '4.15';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1265,7 +1280,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '22') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '23') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
