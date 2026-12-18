@@ -20,18 +20,52 @@
     eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
     musicSource:'vk', musicShuffle:false, musicRepeat:'off',
   };
+  function _parseJSONMaybe(raw){
+    try{ if(raw == null || raw === '') return undefined; return JSON.parse(raw); }catch{ return undefined; }
+  }
   function loadJSON(key,fallback){
-    try{ const v=JSON.parse(localStorage.getItem(key)||''); return v ?? fallback; }catch{}
-    // Fallback: нативное зеркало (UserDefaults), если localStorage недоступен.
-    try{ const b=(window.__firmyNativeStore||{})[key]; if(b) return JSON.parse(b) ?? fallback; }catch{}
+    let lsVal;
+    let nsVal;
+    try{ lsVal = _parseJSONMaybe(localStorage.getItem(key)); }catch{}
+    try{
+      const b = (window.__firmyNativeStore||{})[key];
+      nsVal = _parseJSONMaybe(b);
+    }catch{}
+    // Если localStorage пустой/потерялся (частый случай после перезапуска WKWebView),
+    // берём нативное зеркало (UserDefaults). Если в localStorage лежат "пустые" настройки
+    // без токена, а в нативном зеркале токен есть — предпочитаем нативное (не даём токену
+    // "слететь" из-за пустого localStorage).
+    if(key === LS_SETTINGS){
+      const lsTok = !!(lsVal && String(lsVal.vkAccessToken||'').trim());
+      const nsTok = !!(nsVal && String(nsVal.vkAccessToken||'').trim());
+      if(!lsTok && nsTok) return { ...defaultSettings, ...(lsVal&&typeof lsVal==='object'?lsVal:{}), ...nsVal, vkAccessToken: nsVal.vkAccessToken, vkUserId: nsVal.vkUserId || (lsVal&&lsVal.vkUserId) || '' };
+      if(lsVal && typeof lsVal === 'object') return { ...defaultSettings, ...(nsVal&&typeof nsVal==='object'?nsVal:{}), ...lsVal, vkAccessToken: lsTok ? lsVal.vkAccessToken : ((nsVal && nsVal.vkAccessToken) || '') , vkUserId: (lsVal.vkUserId || (nsVal && nsVal.vkUserId) || '') };
+      if(nsVal && typeof nsVal === 'object') return { ...defaultSettings, ...nsVal };
+      return fallback;
+    }
+    // Плейлисты/треки: предпочитаем непустое значение; нативное зеркало важнее пустого localStorage.
+    const lsArr = Array.isArray(lsVal) ? lsVal : null;
+    const nsArr = Array.isArray(nsVal) ? nsVal : null;
+    if(lsArr && lsArr.length) return lsVal;
+    if(nsArr && nsArr.length) return nsVal;
+    if(lsVal != null) return lsVal;
+    if(nsVal != null) return nsVal;
     return fallback;
   }
   function saveJSON(key,val){
     const s=JSON.stringify(val);
     try{ localStorage.setItem(key,s); }catch{}
     try{ if(window.FirmyMobileNative&&window.FirmyMobileNative.storageSet) window.FirmyMobileNative.storageSet(key,s); }catch{}
+    try{
+      // Дублируем в window.__firmyNativeStore, чтобы в этой же сессии fallback был актуален.
+      window.__firmyNativeStore = window.__firmyNativeStore || {};
+      window.__firmyNativeStore[key] = s;
+    }catch{}
   }
   let settings = { ...defaultSettings, ...loadJSON(LS_SETTINGS, {}) };
+  // Self-heal: если токен/настройки пришли из нативного зеркала, но localStorage пустой
+  // (или наоборот) — синхронизируем оба хранилища сразу, чтобы после перезапуска не слетало.
+  try{ saveJSON(LS_SETTINGS, settings); }catch{}
   function saveSettings(){ saveJSON(LS_SETTINGS, settings); emit('settings-changed', settings); }
 
   const listeners = {};
