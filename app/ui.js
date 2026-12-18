@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 4.9 — DARK LIQUID GLASS UI (чёрное стекло + серый).
+/* FirmyMusic 4.10 — DARK LIQUID GLASS UI (чёрное стекло + серый).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -160,6 +160,43 @@
     });
   }
   window.uiPrompt = uiPrompt;
+  /* Капча VK при входе по паролю: картинка + поле кода.
+   Нативный prompt() в WKWebView не работает — своя модалка. */
+  function uiCaptcha(imgUrl){
+    return new Promise(resolve=>{
+      const back = modalOpen(
+        '<div class="modal-card">'+
+          '<div class="modal-title">VK запросил капчу</div>'+
+          '<div class="modal-text">Введи символы с картинки — и вход продолжится</div>'+
+          '<img class="cap-img" alt="Капча VK">'+
+          '<div class="cap-fallback"></div>'+
+          '<input class="field modal-input" placeholder="Код с картинки" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">'+
+          '<div class="modal-btns">'+
+            '<button class="ghost-btn m-no">Отмена</button>'+
+            '<button class="solid-btn m-yes">ПРОДОЛЖИТЬ</button>'+
+          '</div>'+
+        '</div>');
+      const img = back.querySelector('.cap-img');
+      const fb = back.querySelector('.cap-fallback');
+      const input = back.querySelector('input');
+      const failLoad = ()=>{
+        img.style.display = 'none';
+        fb.style.display = 'block';
+        fb.textContent = 'Картинка капчи не пришла — открой её в браузере: ' + (imgUrl || '');
+      };
+      if(imgUrl){
+        img.src = imgUrl;
+        img.addEventListener('error', failLoad);
+      }else failLoad();
+      const done = v => { back.remove(); resolve(v); };
+      back.querySelector('.m-no').addEventListener('click', ()=>done(null));
+      back.querySelector('.m-yes').addEventListener('click', ()=>done(input.value.trim() || null));
+      back.addEventListener('click', e=>{ if(e.target===back) done(null); });
+      input.addEventListener('keydown', e=>{ if(e.key==='Enter') done(input.value.trim() || null); });
+      setTimeout(()=>{ try{ input.focus(); }catch{} }, 80);
+    });
+  }
+  window.uiCaptcha = uiCaptcha;
   window.uiConfirm = uiConfirm;
 
   /* ================= favorites ================= */
@@ -324,13 +361,23 @@
     if(btn) btn.disabled = true;
     if(label) label.textContent = 'ПРОВЕРЯЮ…';
     try{
-      let r = await F.loginVKPass(login, pass, '');
-      // 2FA: VK запросил код — спрашиваем и повторяем с code=
-      if(r && !r.ok && r.needCode){
-        const code = await uiPrompt({ title:'VK запросил код подтверждения', placeholder:'Код из SMS или приложения', ok:'ПРОДОЛЖИТЬ' });
-        if(!code) return toast('Нужен код 2FA — вход отменён');
-        r = await F.loginVKPass(login, pass, code);
+      let r = await F.loginVKPass(login, pass, '', '', '');
+      // VK может цепочкой требовать подтверждение (2FA) или капчу —
+      // повторяем вход, пока VK не примет (лимит раундов, чтобы не зациклиться).
+      for(let round = 0; round < 5 && r && !r.ok && (r.needCode || r.needCaptcha); round++){
+        if(r.needCode){
+          const code = await uiPrompt({ title:'VK запросил код подтверждения', placeholder:'Код из SMS или приложения', ok:'ПРОДОЛЖИТЬ' });
+          if(!code){ toast('Нужен код 2FA — вход отменён'); return; }
+          r = await F.loginVKPass(login, pass, code, '', '');
+        }else{
+          // Капча: показываем картинку, пользователь вводит код —
+          // затем повторяем grant с captcha_sid + captcha_key.
+          const cap = await uiCaptcha(r.captchaImg);
+          if(!cap){ toast('Нужна капча — вход отменён'); return; }
+          r = await F.loginVKPass(login, pass, '', r.captchaSid, cap);
+        }
       }
+      if(r && !r.ok && (r.needCode || r.needCaptcha)) return toast('⚠ VK продолжает спрашивать подтверждение — попробуй позже');
       if(!r || !r.ok) return toast('⚠ ' + ((r && r.error) || 'Не удалось войти'));
       await refreshVkStatus();
       if(r.audioOk){
@@ -1162,6 +1209,9 @@
       const s = (F.getSettings && await F.getSettings()) || {};
       const tok = String(s.vkAccessToken || '');
       lines.push('токен: ' + (tok ? ('есть, ' + tok.length + ' симв., ' + tok.slice(0,6) + '…') : 'НЕТ') + (st.userId ? (' · id' + st.userId) : ''));
+      // Какой способ входа дал токен — важно для диагностики: audio.*
+      // VK отдаёт только для входа по паролю (grant_type=password).
+      lines.push('способ входа: ' + (s.vkAuthMethod || 'неизвестен (окно/Safari/ручной)'));
     }catch{}
     try{ const v = await F.verifyVK(); lines.push('account.get: ' + (v.ok ? ('OK, id=' + (v.userId || '?')) : ('ОШИБКА: ' + v.error))); }
     catch(e){ lines.push('account.get: ИСКЛЮЧЕНИЕ: ' + ((e && e.message) || e)); }
@@ -1193,7 +1243,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '4.9';
+      const v = document.documentElement.getAttribute('data-version') || '4.10';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1206,7 +1256,7 @@
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     try{ startLyricLoop(); }catch(e){ fmErr('init:lyrics', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!=='17') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!=='18') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

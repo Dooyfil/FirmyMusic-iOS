@@ -16,7 +16,7 @@
     }catch{ /* noop */ }
   }
   const defaultSettings={
-    vkAccessToken:'', vkUserId:'',
+    vkAccessToken:'', vkUserId:'', vkAuthMethod:'',
     eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
     musicSource:'vk', musicShuffle:false, musicRepeat:'off',
   };
@@ -250,16 +250,26 @@
         throw new Error('Сессия VK истекла — токен удалён. Нажми «Войти в VK».');
       }
       if(code===3 || /unknown method/i.test(msg)){
-        // implicit-токен без прав audio (см. blessVk). Лечим с ПОВТОРАМИ:
-        // до 4 попыток за сессию с кулдауном 15 с — одна сетевая неудача
-        // больше не убивает музыку навсегда. После успеха даём VK секунду
-        // «дозреть» и повторяем исходный запрос.
+        // VK отдаёт audio.* ТОЛЬКО токенам прямого входа по паролю (Kate
+        // grant_type=password). OAuth-токен (окно/Safari/вручную) — даже с
+        // client_id Kate — получает error 3 «Unknown method passed», и лечение
+        // (checkin → receipt → refreshToken) права audio НЕ возвращает:
+        // раньше каждый запрос вешался на 4×45 с лечения и музыка «не
+        // появлялась вообще» (жалоба 4.10). Теперь такому токену сразу
+        // отвечаем коротко и по делу — без зависаний.
         clearAudioOk();
+        if(settings.vkAuthMethod !== 'password'){
+          window.__fmBlessAttempts = 4;
+          window.__fmBlessStatus = 'лечение не запускалось: токен не от входа по паролю';
+          throw new Error('Музыка VK доступна только через вход по логину и паролю — Настройки → «Войти по логину и паролю» (Способ №1). Этот токен (окно/Safari/вручную) VK к music не пускает, лечение не поможет. (' + msg + ')');
+        }
+        // Токен от входа по паролю: лечим максимум ОДИН раз — без вечных
+        // зависаний; если и это не помогло, честно пишем причину.
         window.__fmBlessTried = 1;
         const now = Date.now();
         const attempts = window.__fmBlessAttempts || 0;
         const lastAt = window.__fmBlessLastAt || 0;
-        if(attempts < 4 && (attempts === 0 || now - lastAt > 15000)){
+        if(attempts < 1 && (attempts === 0 || now - lastAt > 15000)){
           window.__fmBlessAttempts = attempts + 1;
           window.__fmBlessLastAt = now;
           const b = await blessVk('error 3 на ' + method);
@@ -269,15 +279,16 @@
           }
           const hint = b && b.error ? ' Лечение не помогло: ' + b.error + '.' : '';
           const st = window.__fmBlessStatus ? ' (' + window.__fmBlessStatus + ').' : '';
-          throw new Error(`VK: метод ${method} недоступен для этого токена.${hint}${st} (${msg})`);
+          throw new Error(`Вход по паролю принят, но VK не даёт ${method}.${hint}${st} (${msg})`);
         }
         // попытки исчерпаны — в ошибке ОБЯЗАТЕЛЬНО последний статус лечения,
         // иначе причина «лечилось, но не помогло» невидима (жалоба 4.6)
         const st = window.__fmBlessStatus ? ' Лечение: ' + window.__fmBlessStatus + '.' : '';
-        throw new Error(`VK: метод ${method} недоступен для этого токена.${st} (${msg})`);
+        throw new Error(`Вход по паролю принят, но VK не даёт ${method}.${st} (${msg})`);
       }
       if(code===5) throw new Error('VK: токен недействителен или истёк. Войди в VK заново.');
       if(code===15||code===201) throw new Error('VK: нет доступа к аудио. Нужен токен с правами audio, offline.');
+      if(code===361) throw new Error('VK запросил капчу (код 361) для ' + method + ' — подожди минуту и повтори.');
       throw new Error(msg);
     }
     if(/^audio\./.test(method)) markAudioOk();
@@ -291,6 +302,7 @@
     if(!settings.vkAccessToken) return;
     settings.vkAccessToken = '';
     settings.vkUserId = '';
+    settings.vkAuthMethod = '';
     saveSettings();
     clearAudioOk();
     window.__fmVkDead = 1;
@@ -369,7 +381,9 @@
           try{
             const resp = await vkRequestTok(r.token, 'account.get', {count:1});
             const uid = (Array.isArray(resp) && resp[0]) ? String(resp[0].id) : '';
-            if(uid && uid !== String(settings.vkUserId||'')){ settings.vkUserId = uid; saveSettings(); }
+            settings.vkAuthMethod = 'oauth'; // implicit-токен: audio.* VK закрыла
+            if(uid && uid !== String(settings.vkUserId||'')){ settings.vkUserId = uid; }
+            saveSettings();
             return { ok:true, token:r.token, userId: uid || String(settings.vkUserId||'') };
           }catch(ev){
             const m = String((ev && ev.message) || ev);
@@ -394,6 +408,7 @@
     const userId = (await ask({ title:'user_id (необязательно)', placeholder:'user_id', ok:'OK' })) || '';
     settings.vkAccessToken = token.trim();
     settings.vkUserId = String(userId).trim();
+    settings.vkAuthMethod = 'oauth';
     saveSettings();
     return { ok:true, token:settings.vkAccessToken, userId:settings.vkUserId };
   }
@@ -407,7 +422,7 @@
      — единственный путь, дающий токен с правами audio СРАЗУ.
      Здесь: мост → account.get (мёртвый аккаунт не оставляем) →
      audio.get как ГЛАВНОЕ доказательство → страховочный bless → сохранение. */
-  async function loginVKPass(login, pass, code){
+  async function loginVKPass(login, pass, code, captchaSid, captchaKey){
     login = String(login||'').trim();
     pass = String(pass||'');
     if(!login || !pass) return { ok:false, error:'Введи логин и пароль VK' };
@@ -418,7 +433,9 @@
     netLog({ m:'auth.password', ms:0, ok:true, info:'вход по логину/паролю' });
     let r;
     try{
-      r = await withTimeout(nat.vkPasswordGrant(login, pass, String(code||'')), 45000, 'Вход по паролю: таймаут 45 с');
+      r = await withTimeout(nat.vkPasswordGrant(login, pass, String(code||''),
+                                                 String(captchaSid||''), String(captchaKey||'')),
+                            45000, 'Вход по паролю: таймаут 45 с');
     }catch(e){
       const m = String((e && e.message) || e);
       netLog({ m:'auth.password', ms:0, ok:false, info:m });
@@ -428,6 +445,14 @@
       const err = (r && r.error) || 'VK не принял вход';
       netLog({ m:'auth.password', ms:0, ok:false, info:err });
       if(r && r.needCode) return { ok:false, needCode:true, error:err };
+      // Капча: VK прислала картинку — UI показывает её и повторяет вход
+      // с captcha_sid + captcha_key (см. uiCaptcha в ui.js).
+      if(r && r.needCaptcha){
+        netLog({ m:'auth.password', ms:0, ok:false, info:'нужна капча' });
+        return { ok:false, needCaptcha:true,
+                 captchaSid:String(r.captchaSid||''), captchaImg:String(r.captchaImg||''),
+                 error:err };
+      }
       return { ok:false, error:err };
     }
     const token = String(r.token || '');
@@ -438,6 +463,7 @@
       const uid = (Array.isArray(resp) && resp[0]) ? String(resp[0].id) : '';
       settings.vkAccessToken = token;
       settings.vkUserId = uid || String(r.userId || '');
+      settings.vkAuthMethod = 'password'; // grant Kate — единственный путь к audio.*
       saveSettings();
       window.__fmVkDead = 0;
       clearAudioOk();
@@ -453,12 +479,10 @@
         audioErr = 'VK error ' + data.error.error_code + ': ' + (data.error.error_msg || '?');
       } else { audioOk = true; }
     }catch(e){ audioErr = String((e && e.message) || e); }
-    // 3) страховка: если грант не дал audio — пробуем bless (checkin → refreshToken)
-    if(!audioOk){
-      window.__fmBlessAttempts = 0;
-      const b = await blessVk('password-grant без audio: ' + audioErr);
-      if(b && b.ok) audioOk = true;
-    }
+    // 3) Если грант не дал audio — НЕ крутим bless: он права audio не
+    // возвращает (см. vkRequest), а пользователь ждёт 45 с и всё равно
+    // получает ту же ошибку. Честно сообщаем причину.
+    if(!audioOk) clearAudioOk();
     const uid2 = settings.vkUserId || '';
     if(audioOk){
       markAudioOk();
@@ -491,12 +515,13 @@
   }
   function setVKCredentials(token,userId){
     const raw=String(token||'').trim();
-    if(!raw){ settings.vkAccessToken=''; settings.vkUserId=''; saveSettings(); return {ok:true, connected:false}; }
+    if(!raw){ settings.vkAccessToken=''; settings.vkUserId=''; settings.vkAuthMethod=''; saveSettings(); return {ok:true, connected:false}; }
     const parsed=extractVkToken(raw);
     if(!parsed) return {ok:false, error:'Это не токен VK. Вставь ссылку с access_token целиком или сам токен.'};
     if(parsed.length<20) return {ok:false, error:'Токен слишком короткий — скопируй его полностью.'};
     settings.vkAccessToken=parsed;
     settings.vkUserId=String(userId||'').trim() || extractVkUserId(raw) || settings.vkUserId || '';
+    settings.vkAuthMethod='token';
     saveSettings();
     return {ok:true, connected:true, token:parsed, userId:settings.vkUserId};
   }

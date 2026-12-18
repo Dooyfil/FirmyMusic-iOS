@@ -43,7 +43,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.9 (17)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «4.10 (18)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -245,13 +245,13 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             });
           },
           // Вход по логину/паролю (Kate direct grant) — даёт токен с audio.* сразу.
-          // Возвращает {ok, token, userId} или {ok:false, needCode, error}.
-          vkPasswordGrant: function(login, pass, code) {
+          // Возвращает {ok, token, userId} или {ok:false, needCode|needCaptcha, error}.
+          vkPasswordGrant: function(login, pass, code, captchaSid, captchaKey) {
             return new Promise(function(resolve){
               var id = 'p' + Math.random().toString(36).slice(2) + Date.now();
               window.__firmyPass = window.__firmyPass || {};
               window.__firmyPass[id] = resolve;
-              try{ window.webkit.messageHandlers.native.postMessage({type:'vkPass', login:String(login||''), pass:String(pass||''), code:String(code||''), rid:id}); }
+              try{ window.webkit.messageHandlers.native.postMessage({type:'vkPass', login:String(login||''), pass:String(pass||''), code:String(code||''), captchaSid:String(captchaSid||''), captchaKey:String(captchaKey||''), rid:id}); }
               catch(e){ delete window.__firmyPass[id]; resolve({ok:false, error:String(e)}); }
               setTimeout(function(){
                 if(window.__firmyPass && window.__firmyPass[id]){
@@ -802,7 +802,10 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// OAuth-токены (окно/Safari/вручную) после auth.refreshToken audio.* больше
     /// не получают (VK error 3) — этот вход даёт рабочий токен сразу.
     /// 2FA: VK отвечает error=need_validation → UI просит код и повторяет с code=.
-    static func vkPasswordGrant(login: String, password: String, code: String, ua: String) -> [String: Any] {
+    /// Капча: VK отвечает error=need_captcha (+captcha_sid/captcha_img) → UI
+    /// показывает картинку и повторяет с captcha_sid= + captcha_key=.
+    static func vkPasswordGrant(login: String, password: String, code: String,
+                                captchaSid: String, captchaKey: String, ua: String) -> [String: Any] {
         guard !login.isEmpty, !password.isEmpty else {
             return ["ok": false, "error": "Введи логин и пароль VK"]
         }
@@ -820,6 +823,10 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         if !code.isEmpty {
             items.append(URLQueryItem(name: "code", value: code))
             items.append(URLQueryItem(name: "2fa_supported", value: "1"))
+        }
+        if !captchaSid.isEmpty {
+            items.append(URLQueryItem(name: "captcha_sid", value: captchaSid))
+            items.append(URLQueryItem(name: "captcha_key", value: captchaKey))
         }
         comps.queryItems = items
         guard let url = comps.url else { return ["ok": false, "error": "не собрался URL"] }
@@ -845,6 +852,15 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return ["ok": false, "needCode": true,
                         "error": "VK запросил код подтверждения (2FA)"]
             }
+            if err == "need_captcha" {
+                // VK защищается капчей при подозрительной активности (новое
+                // устройство/частые входы). Показываем картинку и повторяем
+                // grant с captcha_sid + captcha_key — вход НЕ срываем.
+                return ["ok": false, "needCaptcha": true,
+                        "captchaSid": (obj["captcha_sid"] as? String) ?? "",
+                        "captchaImg": (obj["captcha_img"] as? String) ?? "",
+                        "error": "VK запросил капчу"]
+            }
             return ["ok": false, "error": (err + (desc.isEmpty ? "" : ": " + desc))]
         }
         guard let token = obj["access_token"] as? String, !token.isEmpty else {
@@ -859,9 +875,13 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let login = body["login"] as? String ?? ""
         let pass = body["pass"] as? String ?? ""
         let code = body["code"] as? String ?? ""
+        let captchaSid = body["captchaSid"] as? String ?? ""
+        let captchaKey = body["captchaKey"] as? String ?? ""
         let rid = body["rid"] as? String ?? ""
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code, ua: self.kateUA)
+            let result = WebPlayerModel.vkPasswordGrant(login: login, password: pass, code: code,
+                                                        captchaSid: captchaSid, captchaKey: captchaKey,
+                                                        ua: self.kateUA)
             guard JSONSerialization.isValidJSONObject(result),
                   let data = try? JSONSerialization.data(withJSONObject: result),
                   let json = String(data: data, encoding: .utf8) else { return }
