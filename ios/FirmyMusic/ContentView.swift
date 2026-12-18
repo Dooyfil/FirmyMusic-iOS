@@ -818,7 +818,8 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
             sem.signal()
         }.resume()
         _ = sem.wait(timeout: .now() + 20)
-        if let out = out, let d = out.0, d.count > 0 { return d }
+        let (data, _, _) = out
+        if let d = data, d.count > 0 { return d }
         return nil
     }
     static func captchaImageMime(data: Data) -> String {
