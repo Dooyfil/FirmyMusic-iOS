@@ -42,6 +42,10 @@
   let lyrics={found:false,syncedLines:[],plainLines:[]};let lyricsKey='';
   let eq=defaultEQ();let listeners=[];let positionMs=0;let durationMs=0;let pendingSeekMs=0;let searchQuery='';let filter='all';let currentSource='';let lastError='';let hls=null;let listeningHistory=[];
   let spectrumRaf=null;let artworkCache=new Map();
+  /* userPause=true — пауза, которую запросил ПОЛЬЗОВАТЕЛЬ (кнопка/смена трека).
+     false — «системная» пауза (свернули приложение, экран, звонок): такую
+     нельзя отдавать нативу как «false» и надо пытаться вернуть самостоятельно. */
+  let userPause=false;let bgResumeTries=0;
 
   function emit(){const state=snapshot();for(const cb of listeners){try{cb(state);}catch{ /* noop */ }}window.firmy?.updateMusicPlayerState?.(state);}
   /* Нативной части нужно знать, что звук реально идёт: только при активной
@@ -212,7 +216,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function trackSource(track){return track?.src||track?.path||track?.url||track?.location||'';}
   function generatedArtwork(track){const key=`${track?.artist||''}-${trackTitle(track)}`;if(artworkCache.has(key))return artworkCache.get(key);const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const c=canvas.getContext('2d');let hash=0;for(const ch of key)hash=(hash*31+ch.charCodeAt(0))>>>0;const hue1=hash%360;const hue2=(hue1+80+(hash%120))%360;const g=c.createLinearGradient(0,0,256,256);g.addColorStop(0,`hsl(${hue1} 90% 45%)`);g.addColorStop(1,`hsl(${hue2} 90% 35%)`);c.fillStyle=g;c.fillRect(0,0,256,256);c.fillStyle='rgba(255,255,255,.16)';c.beginPath();c.arc(190,55,85,0,Math.PI*2);c.fill();c.fillStyle='rgba(255,255,255,.95)';c.font='bold 72px Segoe UI';c.textAlign='center';c.fillText((track?.artist||trackTitle(track)).slice(0,1).toUpperCase(),128,155);const data=canvas.toDataURL('image/png');artworkCache.set(key,data);return data;}
 
-  async function playTrack(track,queueList=null){if(!track)return {ok:false};lastError='';const newId=track.id||trackSource(track);if(newId!==currentTrackId){lyrics={ok:true,found:false,syncedLines:[],plainLines:[]};transcriptionKey='';transcriptionRunning=false;emit();}currentTrack=track;currentTrackId=newId;if(Array.isArray(queueList)&&queueList.length){currentQueue=queueList;explicitQueue=true;}else{currentQueue=queue();}await ensureContext();recordPlay(track);let src=trackSource(track);if(!src&&track.originalSrc)src=track.originalSrc;if(!src){lastError='Нет источника трека';emit();return {ok:false,error:lastError};}try{const prepared=await window.firmy.prepareMusicSource(src);currentSource=prepared;audio.pause();if(hls){hls.destroy();hls=null;}corsFallback=false;try{ if(eqBypassed && audioConnected) connectEqChain(); }catch{} try{audio.crossOrigin='anonymous';}catch{} if(/\.m3u8(?:$|[?#])/i.test(prepared)&&window.Hls&&window.Hls.isSupported()&&!prepared.startsWith('file:')){hls=new window.Hls();hls.loadSource(prepared);hls.attachMedia(audio);}else{audio.src=prepared;audio.load();}audio.playbackRate=clamp(eq.speed,.25,4);applyEQ();await audio.play();lastError='';await refreshLyrics();emit();return {ok:true};}catch(err){const msg=(err&&err.message)||String(err);if(/interrupted by a call to (pause|load|stop)/i.test(msg))return {ok:true,interrupted:true};lastError=msg;emit();return {ok:false,error:lastError};}}
+  async function playTrack(track,queueList=null){if(!track)return {ok:false};lastError='';const newId=track.id||trackSource(track);if(newId!==currentTrackId){lyrics={ok:true,found:false,syncedLines:[],plainLines:[]};transcriptionKey='';transcriptionRunning=false;emit();}currentTrack=track;currentTrackId=newId;if(Array.isArray(queueList)&&queueList.length){currentQueue=queueList;explicitQueue=true;}else{currentQueue=queue();}await ensureContext();recordPlay(track);let src=trackSource(track);if(!src&&track.originalSrc)src=track.originalSrc;if(!src){lastError='Нет источника трека';emit();return {ok:false,error:lastError};}try{const prepared=await window.firmy.prepareMusicSource(src);currentSource=prepared;userPause=true;/* пауза при смене трека — это НЕ системная, resumeInBackground не должен её «лечить» */audio.pause();if(hls){hls.destroy();hls=null;}corsFallback=false;try{ if(eqBypassed && audioConnected) connectEqChain(); }catch{} try{audio.crossOrigin='anonymous';}catch{} if(/\.m3u8(?:$|[?#])/i.test(prepared)&&window.Hls&&window.Hls.isSupported()&&!prepared.startsWith('file:')){hls=new window.Hls();hls.loadSource(prepared);hls.attachMedia(audio);}else{audio.src=prepared;audio.load();}audio.playbackRate=clamp(eq.speed,.25,4);applyEQ();await audio.play();lastError='';await refreshLyrics();emit();return {ok:true};}catch(err){const msg=(err&&err.message)||String(err);if(/interrupted by a call to (pause|load|stop)/i.test(msg))return {ok:true,interrupted:true};lastError=msg;emit();return {ok:false,error:lastError};}}
   async function playAt(index){const list=queue();if(!list.length)return {ok:false};const i=((Number(index)||0)%list.length+list.length)%list.length;return playTrack(list[i],list);}
   function currentIndex(){const list=queue();const i=list.findIndex(x=>x.id===currentTrackId);if(i!==-1)return i;return list.findIndex(x=>trackSource(x)===currentSource);}
   async function next(){
@@ -252,9 +256,9 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       await playTrack(list[prev],list);
     } finally { skipping=false; }
   }
-  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){await ensureContext();await audio.play();}else audio.pause();emit();}
-  async function pause(){audio.pause();emit();}
-  async function stop(){audio.pause();audio.currentTime=0;positionMs=0;emit();}
+  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){await ensureContext();await audio.play();}else{userPause=true;audio.pause();}emit();}
+  async function pause(){userPause=true;audio.pause();emit();}
+  async function stop(){userPause=true;audio.pause();audio.currentTime=0;positionMs=0;emit();}
   function seek(ms){
     const target=Math.max(0,Number(ms)||0);
     positionMs=target;
@@ -278,7 +282,14 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function setSearch(q){searchQuery=String(q||'');emit();}
   function setFilter(value){filter=value||'all';emit();}
   function setLyrics(text){if(!currentTrack)return;const parsed=parseLrc(text);if(parsed.length){lyrics={ok:true,found:true,syncedLines:parsed,plainLines:parsed.map(x=>x.text),source:'manual'};currentTrack={...currentTrack,syncedLyrics:text};}else{lyrics={ok:true,found:Boolean(text),syncedLines:[],plainLines:String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};currentTrack={...currentTrack,plainLyrics:text};}emit();}
-  async function refreshLyrics(force=false){if(!currentTrack)return;const key=`${currentTrack.id||''}|${currentTrack.artist||''}|${currentTrack.title||''}|${currentTrack.album||''}`;if(!force&&key===lyricsKey&&lyrics.found)return;if(force){transcriptionKey='';}lyricsKey=key;if(currentTrack.syncedLyrics){lyrics={ok:true,found:true,syncedLines:parseLrc(currentTrack.syncedLyrics),plainLines:String(currentTrack.syncedLyrics).replace(/\[[^\]]+\]/g,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}if(currentTrack.plainLyrics){lyrics={ok:true,found:true,syncedLines:[],plainLines:String(currentTrack.plainLyrics).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}try{ lyrics={ok:true,found:false,loading:true,syncedLines:[],plainLines:[]}; emit(); lyrics=await window.firmy.getLyrics(currentTrack);}catch(err){lyrics={ok:false,found:false,error:err.message};}
+  async function refreshLyrics(force=false){if(!currentTrack)return;const key=`${currentTrack.id||''}|${currentTrack.artist||''}|${currentTrack.title||''}|${currentTrack.album||''}`;if(!force&&key===lyricsKey&&lyrics.found)return;if(force){transcriptionKey='';}lyricsKey=key;if(currentTrack.syncedLyrics){lyrics={ok:true,found:true,syncedLines:parseLrc(currentTrack.syncedLyrics),plainLines:String(currentTrack.syncedLyrics).replace(/\[[^\]]+\]/g,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}if(currentTrack.plainLyrics){lyrics={ok:true,found:true,syncedLines:[],plainLines:String(currentTrack.plainLyrics).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}try{ lyrics={ok:true,found:false,loading:true,syncedLines:[],plainLines:[]}; emit();
+    const got=await window.firmy.getLyrics(currentTrack);
+    // ГОНКА ТЕКСТОВ: запрос идёт до 30с (4 источника LRCLIB/VK). Пока ждали,
+    // пользователь мог переключить трек — чужой текст применяем ТОЛЬКО если
+    // ключ трека всё ещё тот же, иначе песня показывала бы текст другой песни.
+    if(key!==lyricsKey) return;
+    lyrics=got;
+  }catch(err){ if(key!==lyricsKey) return; lyrics={ok:false,found:false,error:err.message}; }
     normalizeLyrics();
     if(!lyrics||!lyrics.found){ scheduleTranscription(key); }
     emit();}
@@ -375,14 +386,37 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     spectrumRaf=requestAnimationFrame(draw);
   }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
-    notifyNativeAudio(false);
-    // Пауза, пришедшая ИЗ ФОНА (iOS приглушила WebView при сворачивании
-    // приложения или блокировке экрана) — запоминаем и восстанавливаем
-    // при возврате. Пауза, нажатая пользователем на видимом экране, сюда
-    // не попадает, поэтому кнопка «пауза» работает как раньше.
-    if(typeof document!=='undefined' && document.visibilityState && document.visibilityState!=='visible' && currentTrack) window.__fmResumeOnShow=true;
-    emit();});audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
+  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{userPause=false;bgResumeTries=0;notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
+    if(userPause || !currentTrack || audio.ended){
+      // Пауза, которую просили сами (кнопка, смена трека) или конец трека —
+      // нативу можно спокойно отдать «false», и флаг фонового
+      // восстановления гасим: иначе он «воскресил» бы трек по возврату.
+      window.__fmResumeOnShow=false;
+      notifyNativeAudio(false);
+      emit(); return;
+    }
+    // СИСТЕМНАЯ пауза: приложение свернули / экран погас / звонок. Раньше мы
+    // тут же писали нативу audioPlaying=false — тот снимал удержание фонового
+    // времени, а <audio> WKWebView оставался на паузе: музыка в фоне умирала.
+    // Теперь: НЕ отдаём «false», поднимаем флаг восстановления и сами жмём
+    // play() снова — playback-сессия (см. ContentView) разрешает играть в фоне.
+    window.__fmResumeOnShow=true;
+    bgResumeTries=0;
+    resumeInBackground();
+    emit();});
+  /* Пока приложение свёрнуто, таймеры браузера идут медленнее, но play()
+     вызывать можно и нужно: пока играет — просто выходим из цикла.
+     8 попыток × ~1.3с ≈ 10 секунд; если не вышло (звонок) — дожидаемся
+     возврата в приложение, там __fmResumeOnShow отработает как раньше. */
+  function resumeInBackground(){
+    if(!window.__fmResumeOnShow || !currentTrack) return;
+    if(!audio.paused) return;            // уже пошло — выходим
+    if(audio.ended) return;              // конец трека разрулит next()
+    if(bgResumeTries>=8) return;
+    bgResumeTries++;
+    try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{}
+    setTimeout(resumeInBackground, 1300);
+  }audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
   if(typeof document!=='undefined'){
     document.addEventListener('visibilitychange',()=>{
       if(document.visibilityState==='hidden'){

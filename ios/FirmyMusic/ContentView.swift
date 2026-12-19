@@ -44,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.1 (30)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.22 (31)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
