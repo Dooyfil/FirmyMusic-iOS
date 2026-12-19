@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 6.22 — РЕДИЗАЙН + ФОН + ПЛЕЙЛИСТЫ.
+/* FirmyMusic 6.30 — БАГФИКС: фон (звук) + VK-плейлисты в Медиа.
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -957,6 +957,31 @@
     document.querySelectorAll('.seg-btn').forEach(b=>
       b.classList.toggle('active', b.dataset.media === (which==='detail' ? 'pl' : which)));
   }
+  /* Общий рендер строк внутри открытого плейлиста (локального или VK):
+     песни видны ТОЛЬКО здесь — в очередь снизу не вываливаются. */
+  function fillDetailRows(tracks, pick){
+    const box=$('plTracks');
+    if(!box) return;
+    const curId = String((M.getState().currentTrack||{}).id ?? '');
+    box.innerHTML = tracks.map((t,i)=>{
+      const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
+      const playing = t.id!=null && String(t.id)===curId;
+      return '<div class="row'+(playing?' playing':'')+'" data-pli="'+i+'" style="--i:'+Math.min(i,8)+'">'+
+        '<div class="r-num">'+(i+1)+'</div>'+
+        '<div class="r-cover">'+cover+'</div>'+
+        '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
+        '<div class="r-sub">'+esc(t.artist||'')+'</div></div>'+
+        '<div class="r-dur">'+fmtSec(t.duration)+'</div>'+
+      '</div>';
+    }).join('') || '<div class="empty">В плейлисте пока нет треков — добавь файлом</div>';
+    box.querySelectorAll('[data-pli]').forEach(el=>{
+      el.addEventListener('click', async ()=>{
+        const i=Number(el.getAttribute('data-pli'));
+        try{ await pick(i, tracks); showTab('player'); }
+        catch(err){ toast((err&&err.message)||String(err)); }
+      });
+    });
+  }
   async function openPlaylistDetail(id){
     try{
       const pls = renderPlaylists._pls || await M.listPlaylists();
@@ -965,48 +990,92 @@
       const tracks = p.tracks||[];
       setTxt($('plDetailName'), p.name||'Плейлист');
       setTxt($('plDetailMeta'), tracks.length + ' треков');
-      const box=$('plTracks');
-      if(box){
-        const curId = String((M.getState().currentTrack||{}).id ?? '');
-        box.innerHTML = tracks.map((t,i)=>{
-          const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
-          const playing = t.id!=null && String(t.id)===curId;
-          return '<div class="row'+(playing?' playing':'')+'" data-pli="'+i+'" style="--i:'+Math.min(i,8)+'">'+
-            '<div class="r-num">'+(i+1)+'</div>'+
-            '<div class="r-cover">'+cover+'</div>'+
-            '<div class="r-meta"><div class="r-title">'+esc(t.title||'Без названия')+'</div>'+
-            '<div class="r-sub">'+esc(t.artist||'')+'</div></div>'+
-            '<div class="r-dur">'+fmtSec(t.duration)+'</div>'+
-          '</div>';
-        }).join('') || '<div class="empty">В плейлисте пока нет треков — добавь файлом</div>';
-        box.querySelectorAll('[data-pli]').forEach(el=>{
-          el.addEventListener('click', async ()=>{
-            const i=Number(el.getAttribute('data-pli'));
-            try{
-              await M.setPlaylist(id); // очередь = треки этого плейлиста
-              await M.playAt(i);
-              showTab('player');
-            }catch(err){ toast((err&&err.message)||String(err)); }
-          });
-        });
-      }
+      fillDetailRows(tracks, async (i)=>{
+        await M.setPlaylist(id); // очередь = треки этого плейлиста
+        await M.playAt(i);
+      });
       mediaView('detail');
     }catch(e){ console.warn(e); }
+  }
+  /* VK-плейлист: треки грузим ТОЛЬКО по тапу и показываем только внутри него,
+     счётчик — из API VK. Очередь при воспроизведении = ровно эти треки,
+     ничего общего не подмешивается (просит пользователь). */
+  async function openVkPlaylistDetail(ownerId, albumId, title, count){
+    try{
+      const key = String(ownerId)+'_'+String(albumId);
+      setTxt($('plDetailName'), title||'VK плейлист');
+      setTxt($('plDetailMeta'), (count||0) + ' треков');
+      const box=$('plTracks');
+      if(box) box.innerHTML='<div class="empty loading">Загружаю треки VK…</div>';
+      mediaView('detail');
+      let tracks = (renderPlaylists._vkTracks||{})[key];
+      if(!tracks){
+        const res = await F.remoteMusicPlaylistAll(ownerId, albumId);
+        tracks = (res&&res.items)||[];
+        renderPlaylists._vkTracks = renderPlaylists._vkTracks||{};
+        renderPlaylists._vkTracks[key] = tracks;
+      }
+      setTxt($('plDetailMeta'), ((count||0) || tracks.length) + ' треков');
+      fillDetailRows(tracks, async (i, list)=>{
+        await M.playTrack(list[i], list); // очередь = ТОЛЬКО треки этого плейлиста
+      });
+    }catch(e){
+      const box=$('plTracks');
+      if(box) box.innerHTML='<div class="empty err">⚠ Не удалось загрузить плейлист VK<br>'+esc(String((e&&e.message)||e))+'</div>';
+      console.warn(e);
+    }
   }
   async function renderPlaylists(){
     try{
       const pls = await M.listPlaylists();
       renderPlaylists._pls = pls;
       let total=0; for(const p of pls) total += ((p&&p.tracks)||[]).length;
-      setTxt($('plCount'), pls.length + ' плейлист(ов) · ' + total + ' треков');
-      $('plList').innerHTML = pls.map(p=>
+      /* VK-плейлисты (6.30): карточки со СЧЁТЧИКОМ песен, а сами треки
+         грузятся и показываются ТОЛЬКО после тапа на плейлист — в общую
+         очередь снизу они не вываливаются. */
+      let vk=[]; let vkOn=false; let vkErr=false;
+      try{ vkOn = !!(await F.getVKStatus()).connected; }catch{}
+      if(vkOn){
+        if(renderPlaylists._vk && renderPlaylists._vkAt && (Date.now()-renderPlaylists._vkAt) < 45000){
+          vk = renderPlaylists._vk;
+        }else{
+          try{
+            const r = await F.remoteMusicPlaylists();
+            vk = ((r&&r.items)||[]).map(p=>({
+              ownerId:String(p.ownerId), id:String(p.id),
+              title:p.title||'Плейлист', count:Number(p.count)||0
+            }));
+            renderPlaylists._vk = vk;
+            renderPlaylists._vkAt = Date.now();
+          }catch(e){ vkErr=true; console.warn('vkPlaylists', e); }
+        }
+      }
+      setTxt($('plCount'), pls.length + ' плейлист(ов) · ' + total + ' треков' +
+        (vk.length ? ' · VK: ' + vk.length + ' плейлист(ов)' : (vkErr ? ' · VK: не загрузились' : '')));
+      const localHtml = pls.map(p=>
         '<div class="pl-card" data-pl="'+esc(p.id)+'">'+
           '<div class="pl-ico">≡</div>'+
           '<div class="pl-t">'+esc(p.name)+'</div>'+
           '<div class="pl-s"><b>'+((p.tracks||[]).length)+'</b> треков</div>'+
           '<button class="pl-x" data-pldel="'+esc(p.id)+'" title="Удалить">✕</button>'+
         '</div>'
-      ).join('') || '<div class="empty">Нет плейлистов — создай первый</div>';
+      ).join('');
+      const vkHtml = vk.map(p=>
+        '<div class="pl-card vk" data-vkow="'+esc(p.ownerId)+'" data-vkid="'+esc(p.id)+'" '+
+          'data-vktitle="'+esc(p.title)+'" data-vkcount="'+p.count+'">'+
+          '<div class="pl-ico">VK</div>'+
+          '<div class="pl-t">'+esc(p.title)+'</div>'+
+          '<div class="pl-s"><b>'+p.count+'</b> треков</div>'+
+        '</div>'
+      ).join('');
+      $('plList').innerHTML = (localHtml + vkHtml) || '<div class="empty">Нет плейлистов — создай первый</div>';
+      $('plList').querySelectorAll('[data-vkow]').forEach(el=>{
+        el.addEventListener('click', ()=>{
+          openVkPlaylistDetail(
+            el.getAttribute('data-vkow'), el.getAttribute('data-vkid'),
+            el.getAttribute('data-vktitle'), Number(el.getAttribute('data-vkcount'))||0);
+        });
+      });
       $('plList').querySelectorAll('[data-pl]').forEach(el=>{
         el.addEventListener('click', (e)=>{
           if(e.target && e.target.closest('[data-pldel]')) return;
@@ -1510,7 +1579,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '6.22';
+      const v = document.documentElement.getAttribute('data-version') || '6.30';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1522,7 +1591,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '31') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '32') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

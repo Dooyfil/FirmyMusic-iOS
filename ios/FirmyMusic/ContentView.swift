@@ -44,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.22 (31)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.30 (32)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -125,6 +125,10 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     private static var audioSessionStarted = false
     private static var bgTaskId: UIBackgroundTaskIdentifier = .invalid
     private static var pageSaysPlaying = false
+    /// Пока страница говорит «играет», раз в 5с напоминаем системе playback-сессию:
+    /// iOS может сама усыпить/переключить сессию (экран погас, звонок, Siri) —
+    /// тогда звук в фоне пропадает, хотя <audio> крутит время дальше.
+    private static var sessionKeepAlive: Timer?
 
     /// Возвращает аудиосессию в категорию .playback.
     /// Ключ к фоновому звуку: без неё iOS не выделяет приложению фоновое
@@ -144,10 +148,31 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         pageSaysPlaying = on
         if on && !was {
             activatePlaybackSession()
+            startSessionKeepAlive()
             if UIApplication.shared.applicationState == .background { holdBackgroundTask() }
         } else if !on {
+            stopSessionKeepAlive()
             releaseBackgroundTask()
         }
+    }
+
+    /// Периодически переподтверждает playback-сессию, пока играет музыка.
+    /// Останавливается сама, когда страница перестаёт говорить «играет».
+    private static func startSessionKeepAlive() {
+        guard sessionKeepAlive == nil else { return }
+        let t = Timer(timeInterval: 5.0, repeats: true) { timer in
+            guard WebPlayerModel.pageSaysPlaying else {
+                timer.invalidate(); WebPlayerModel.sessionKeepAlive = nil; return
+            }
+            WebPlayerModel.activatePlaybackSession()
+        }
+        sessionKeepAlive = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    private static func stopSessionKeepAlive() {
+        sessionKeepAlive?.invalidate()
+        sessionKeepAlive = nil
     }
 
     /// Страховка на переход в фон: пока играет трек, не даём системе
@@ -179,10 +204,20 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             activatePlaybackSession()
-            if pageSaysPlaying { holdBackgroundTask() }
+            if pageSaysPlaying {
+                holdBackgroundTask()
+                startSessionKeepAlive() // страховка, если play/pause не пришёл
+            }
         }
         nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             releaseBackgroundTask()
+        }
+        // Система сбросила медиасервисы (жёсткий сброс аудио) — без
+        // повторной активации сессии звук в фоне пропадает навсегда.
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            audioSessionStarted = true
+            activatePlaybackSession()
+            if pageSaysPlaying { startSessionKeepAlive() }
         }
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,

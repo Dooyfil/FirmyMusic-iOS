@@ -485,6 +485,12 @@ input[type=range]::-webkit-slider-thumb{
   color:#e9e9ec; background:transparent; border:1px solid var(--line); margin-bottom:10px;
 }
 .pl-t{ font-size:13.5px; font-weight:850; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* VK-плейлист: белая плашка-метка вместо ≡ */
+.pl-card.vk .pl-ico{
+  background:#f2f2f4; border-color:#f2f2f4; color:#0a0a0b;
+  font-family:var(--mono); font-size:11px; font-weight:900; letter-spacing:.06em;
+}
+.pl-card.vk:active{ border-color:rgba(255,255,255,.5); }
 /* количество треков — крупной моно-цифрой (просит пользователь) */
 .pl-s{ font-size:11px; color:var(--dim); margin-top:4px; font-family:var(--mono); letter-spacing:.04em; }
 .pl-s b{ font-size:16px; font-weight:800; color:#fff; margin-right:4px; letter-spacing:-.02em; }

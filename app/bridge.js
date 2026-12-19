@@ -420,6 +420,29 @@
     const res = await vkRequest('audio.getPlaylists', params);
     return { ok:true, items:(res?.items||[]).map(p=>({ id:p.id, ownerId:p.owner_id, title:p.title, count:p.count, cover:vkArtwork(p) })) };
   }
+  /* Треки конкретного VK-плейлиста: песни нужны ТОЛЬКО внутри плейлиста
+     (просит пользователь) — в общую очередь сами по себе не попадают.
+     VK отдаёт по 200 за запрос — добираем страницами до полного count. */
+  async function remoteMusicPlaylistTracks(ownerId, albumId, limit=200, offset=0){
+    const pageSize=Math.min(200, Number(limit)||200);
+    const params={ count:pageSize, offset:Number(offset)||0, album_id:String(albumId) };
+    if(ownerId!==undefined && ownerId!==null && ownerId!=='') params.owner_id=String(ownerId);
+    const res = await vkRequest('audio.get', params);
+    const items=(res?.items||res||[]).map(normalizeVKTrack);
+    return { ok:true, source:'vk', items, total:Number(res?.count||items.length) };
+  }
+  /* Все треки плейлиста одной функцией: страницами, максимум 600 (лимит VK). */
+  async function remoteMusicPlaylistAll(ownerId, albumId){
+    let items=[], total=0, offset=0;
+    for(let page=0; page<3; page++){
+      const r = await remoteMusicPlaylistTracks(ownerId, albumId, 200, offset);
+      items = items.concat(r.items||[]);
+      total = r.total||items.length;
+      if(!r.items || !r.items.length || items.length>=total || items.length>=600) break;
+      offset = items.length;
+    }
+    return { ok:true, source:'vk', items, total };
+  }
 
   // ---- VK auth (token paste + oauth link) ----
   async function loginVK(){
@@ -794,7 +817,7 @@
 
   window.firmy = {
     getSettings, patchSettings, onSettingsChanged,
-    remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists,
+    remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists, remoteMusicPlaylistTracks, remoteMusicPlaylistAll,
     setVKCredentials, getVKStatus, loginVK, loginVKPass, verifyVK, checkToken,
     blessVk, getBlessStatus:()=>({ status: window.__fmBlessStatus || 'не запускалось', log: (window.__fmBlessLog || []).slice() }),
     audioReady: isAudioOk,

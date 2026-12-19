@@ -59,6 +59,47 @@
       if(typeof n.audioPlaying==='function') n.audioPlaying(on);
     }catch{ /* noop */ }
   }
+  /* ГЛАВНЫЙ ВРАГ ФОНОВОГО ЗВУКА (6.30): весь звук идёт через WebAudio-граф
+     (EQ + громкость — на iOS audio.volume игнорируется). createMediaElementSource
+     перенаправляет вывод <audio> ВНУТРЬ контекста, а WebKit при сворачивании
+     приложения / выключении экрана перевешивает AudioContext в suspended.
+     Результат — тот самый баг: элемент продолжает листать треки и время,
+     но звук не идёт. Лечение: из фона держим контекст живым (resume) и
+     периодически напоминаем нативу про playback-сессию. */
+  function resumeContext(){
+    try{
+      if(ctx && ctx.state==='suspended'){
+        const p=ctx.resume(); if(p&&typeof p.catch==='function') p.catch(()=>{});
+      }
+    }catch{ /* noop */ }
+  }
+  /* Фоновый сторож: пока приложение свёрнуто и трек должен идти —
+     каждые ~1.5с поднимаем контекст, напоминаем нативу сессию и
+     возвращаем <audio>, если его системная пауза не прошла. */
+  let bgWatch=null; let bgTickN=0;
+  function bgTick(){
+    if(!currentTrack || audio.ended){ stopBgWatch(); return; }
+    resumeContext();
+    // нативу напоминаем про сессию не каждый тик, а ~раз в 6с
+    // (у натива есть собственный keep-alive таймер — это второй эшелон)
+    if((bgTickN++ % 4)===0){
+      try{
+        const n=window.FirmyMobileNative;
+        if(n && typeof n.audioSession==='function') n.audioSession();
+      }catch{ /* noop */ }
+    }
+    if(audio.paused && !userPause){
+      try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{ /* noop */ }
+    }
+  }
+  function startBgWatch(){ if(bgWatch) return; bgTickN=0; bgWatch=setInterval(bgTick,1500); bgTick(); }
+  function stopBgWatch(){ if(bgWatch){ clearInterval(bgWatch); bgWatch=null; } }
+  /* Наблюдение включается только когда приложение свёрнуто И трек должен идти */
+  function updateBgWatch(){
+    const hidden = typeof document!=='undefined' && document.visibilityState==='hidden';
+    if(hidden && currentTrack && !userPause && !audio.ended) startBgWatch();
+    else stopBgWatch();
+  }
   function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,1),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
   function currentLyric(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let cur='';for(const line of synced){if(line.timeMs<=pos)cur=line.text;else break;}return cur||(!synced.length&&lyrics.plainLines?.[0])||'';}
   function availableLyric(){return currentLyric()||lyrics.syncedLines?.[0]?.text||lyrics.plainLines?.[0]||'';}
@@ -386,13 +427,14 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     spectrumRaf=requestAnimationFrame(draw);
   }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{userPause=false;bgResumeTries=0;notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
+  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();});audio.addEventListener('pause',()=>{
     if(userPause || !currentTrack || audio.ended){
       // Пауза, которую просили сами (кнопка, смена трека) или конец трека —
       // нативу можно спокойно отдать «false», и флаг фонового
       // восстановления гасим: иначе он «воскресил» бы трек по возврату.
       window.__fmResumeOnShow=false;
       notifyNativeAudio(false);
+      updateBgWatch();
       emit(); return;
     }
     // СИСТЕМНАЯ пауза: приложение свернули / экран погас / звонок. Раньше мы
@@ -400,8 +442,12 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     // времени, а <audio> WKWebView оставался на паузе: музыка в фоне умирала.
     // Теперь: НЕ отдаём «false», поднимаем флаг восстановления и сами жмём
     // play() снова — playback-сессия (см. ContentView) разрешает играть в фоне.
+    // Плюс (6.30) поднимаем AudioContext: без него звук не пойдёт даже при
+    // крутящемся времени — см. resumeContext().
     window.__fmResumeOnShow=true;
     bgResumeTries=0;
+    resumeContext();
+    updateBgWatch();
     resumeInBackground();
     emit();});
   /* Пока приложение свёрнуто, таймеры браузера идут медленнее, но play()
@@ -414,6 +460,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     if(audio.ended) return;              // конец трека разрулит next()
     if(bgResumeTries>=8) return;
     bgResumeTries++;
+    resumeContext();                     // без живого контекста звук не пойдёт
     try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{}
     setTimeout(resumeInBackground, 1300);
   }audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
@@ -421,12 +468,20 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     document.addEventListener('visibilitychange',()=>{
       if(document.visibilityState==='hidden'){
         stopSpectrum(); // рисование спектра в фоне — чистый расход батареи
-      } else if(window.__fmResumeOnShow && currentTrack && audio.paused){
-        // iOS приглушила звук, пока приложение было свёрнуто/экран выключен —
-        // возвращаем воспроизведение (см. обработчик 'pause' выше)
-        window.__fmResumeOnShow=false;
-        audio.play().catch(()=>{});
-      } else if(!audio.paused){ startSpectrum(); }
+        // 6.30: включаем сторож контекста/сессии — без него звук в фоне
+        // «умирает», хотя время и треки продолжают идти.
+        resumeContext();
+        updateBgWatch();
+      } else {
+        stopBgWatch();
+        resumeContext(); // WebKit мог усыпить контекст, пока были свернуты
+        if(window.__fmResumeOnShow && currentTrack && audio.paused){
+          // iOS приглушила звук, пока приложение было свёрнуто/экран выключен —
+          // возвращаем воспроизведение (см. обработчик 'pause' выше)
+          window.__fmResumeOnShow=false;
+          audio.play().catch(()=>{});
+        } else if(!audio.paused){ startSpectrum(); }
+      }
     });
   }
 
