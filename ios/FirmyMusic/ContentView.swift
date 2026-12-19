@@ -44,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.40 (33)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «7.0 (34)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -142,7 +142,18 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         do {
             try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
             try session.setActive(true)
-        } catch { /* noop */ }
+        } catch {
+            bgNote("sessionErr: \(error.localizedDescription)")
+        }
+    }
+
+    /// Пишет событие в лог страницы (window.__fmBgLog) — видно в диагностике
+    /// приложения («Ещё → Диагностика»). Сообщения — без кавычек.
+    static func bgNote(_ msg: String) {
+        let js = "try{window.__fmBgNote&&window.__fmBgNote('\(msg)');}catch(e){}"
+        DispatchQueue.main.async {
+            WebPlayerModel.sharedWebView?.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     /// Страница сообщает, идёт ли воспроизведение (событие play/pause).
@@ -217,15 +228,38 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             activatePlaybackSession()
+            bgNote("didBecomeActive")
             pushAppState(false) // страница: вернулись из фона → обратно на граф
+        }
+        // Экран гаснет / Control Center / звонок: сессию поднимаем ЗАРАНЕЕ —
+        // play() в фоне iOS отклоняет, пока playback-сессия не активна.
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            activatePlaybackSession()
+            bgNote("willResignActive")
         }
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             activatePlaybackSession()
+            bgNote("didEnterBackground")
             pushAppState(true) // страница: ушли в фон → трек на «сырой» элемент
             if pageSaysPlaying {
                 holdBackgroundTask()
                 startSessionKeepAlive() // страховка, если play/pause не пришёл
             }
+        }
+        // Блокировка экрана: приложение уходит в фон даже если WebKit не успел
+        // сменить visibilityState — толкаем страницу в «фон» напрямую.
+        nc.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { _ in
+            activatePlaybackSession()
+            bgNote("screenLocked")
+            pushAppState(true)
+            if pageSaysPlaying {
+                holdBackgroundTask()
+                startSessionKeepAlive()
+            }
+        }
+        nc.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in
+            bgNote("screenUnlocked")
+            pushAppState(false)
         }
         nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             releaseBackgroundTask()
@@ -235,12 +269,25 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
             audioSessionStarted = true
             activatePlaybackSession()
+            bgNote("mediaServicesReset")
             if pageSaysPlaying { startSessionKeepAlive() }
         }
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-            if type == .ended { activatePlaybackSession() }
+            if type == .began {
+                bgNote("interruptionBegan")
+            } else {
+                activatePlaybackSession()
+                bgNote("interruptionEnded")
+                // Возвращаем звук на странице: после звонка/Siri <audio>
+                // остаётся на паузе, пока сама страница не получит толчок.
+                DispatchQueue.main.async {
+                    WebPlayerModel.sharedWebView?.evaluateJavaScript(
+                        "try{window.__fmOnAudioInterruptionEnd&&window.__fmOnAudioInterruptionEnd();}catch(e){}",
+                        completionHandler: nil)
+                }
+            }
         }
         // Прерывание на стороне наушников/CarPlay/Bluetooth: переподключаемся.
         nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
@@ -248,6 +295,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
                   reason == .oldDeviceUnavailable else { return }
             activatePlaybackSession()
+            bgNote("routeChange")
         }
     }
 

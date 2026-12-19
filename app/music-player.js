@@ -85,10 +85,27 @@
       }
     }catch{ /* noop */ }
   }
-  /* Фоновый сторож: пока приложение свёрнуто и трек должен идти —
-     каждые ~1.5с поднимаем контекст, напоминаем нативу сессию и
-     возвращаем <audio>, если его системная пауза не прошла. */
-  let bgWatch=null; let bgTickN=0;
+  /* Диагностика фона: кольцевой лог последних событий (виден в
+     «Ещё → Диагностика», window.__fmBgLog). Натив тоже может писать
+     сюда через window.__fmBgNote(...). */
+  const bgLogBuf=[];
+  function bgLog(msg){
+    try{
+      const t=new Date().toTimeString().slice(0,8);
+      bgLogBuf.push(t+' '+msg);
+      if(bgLogBuf.length>70) bgLogBuf.shift();
+      window.__fmBgLog=bgLogBuf;
+    }catch{ /* noop */ }
+  }
+  window.__fmBgNote=function(m){ bgLog('native: '+m); };
+  /* Фоновый сторож. Работает ВСЕГДА, пока должен идти трек (а не только
+     когда страница скрыта): экран может погаснуть в любой момент, WebKit всё
+     равно перевешивает AudioContext в suspended — и без сторожа звук умирает,
+     а время продолжает идти (тот самый баг «играет, но не слышно»).
+     Каждый тик: поднимаем контекст, напоминаем нативу playback-сессию,
+     самолечимся (см. swapToBg) и возвращаем <audio> после системной паузы. */
+  let bgWatch=null; let bgTickN=0; let bgPlayFails=0;
+  function pageHidden(){ return typeof document!=='undefined' && document.visibilityState==='hidden'; }
   function bgTick(){
     if(!currentTrack || audio.ended){ stopBgWatch(); return; }
     resumeContext();
@@ -100,17 +117,36 @@
         if(n && typeof n.audioSession==='function') n.audioSession();
       }catch{ /* noop */ }
     }
+    // САМОЛЕЧЕНИЕ: страница скрыта, а звук всё ещё «на графе» (WebAudio
+    // в фоне молчит) — уводим на сырой элемент.
+    if(!bgActive && pageHidden() && !userPause){
+      bgLog('watch: hidden but still on fg element -> swapToBg');
+      swapToBg();
+      return;
+    }
     if(audio.paused && !userPause){
-      try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{ /* noop */ }
+      if(bgActive) bgLog('watch: raw element paused -> retry play (fails='+bgPlayFails+')');
+      try{
+        const p=audio.play();
+        if(p&&typeof p.catch==='function') p.catch(err=>{ bgPlayFails++; bgLog('watch: play rejected: '+((err&&err.message)||err)); });
+      }catch(e){ bgPlayFails++; bgLog('watch: play threw: '+e); }
+      // Долгие неудачи сырого элемента ТОЛЬКО на видимой странице —
+      // откатываемся к графовому (в фоне откат = гарантированное молчание:
+      // там WebAudio всё равно suspended, поэтому в фоне только повторяем).
+      if(bgActive && bgPlayFails>=10 && !pageHidden()){
+        bgLog('watch: raw element keeps failing while visible -> swapToFg');
+        swapToFg();
+      }
+    } else {
+      bgPlayFails=0;
     }
   }
-  function startBgWatch(){ if(bgWatch) return; bgTickN=0; bgWatch=setInterval(bgTick,1500); bgTick(); }
+  function startBgWatch(){ if(bgWatch) return; bgTickN=0; bgPlayFails=0; bgWatch=setInterval(bgTick,1500); bgTick(); }
   function stopBgWatch(){ if(bgWatch){ clearInterval(bgWatch); bgWatch=null; } }
-  /* Наблюдение включается, когда приложение свёрнуто (или уже переключились
-     на сырой элемент) И трек должен идти */
+  /* Наблюдение включается, пока трек должен идти (скрыта страница или нет —
+     всё равно: погашенный экран не меняет visibilityState мгновенно). */
   function updateBgWatch(){
-    const hidden = bgActive || (typeof document!=='undefined' && document.visibilityState==='hidden');
-    if(hidden && currentTrack && !userPause && !audio.ended) startBgWatch();
+    if(currentTrack && !userPause && !audio.ended) startBgWatch();
     else stopBgWatch();
   }
   function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,1),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
@@ -313,7 +349,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       await playTrack(list[prev],list);
     } finally { skipping=false; }
   }
-  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){await ensureContext();await audio.play();}else{userPause=true;audio.pause();}emit();}
+  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){userPause=false;/* хотим играть: даже если play() сейчас отклонят — сторож повторит */try{await ensureContext();await audio.play();}catch(err){bgLog('toggle: play failed: '+((err&&err.message)||err));if(pageHidden()&&!bgActive)swapToBg();}}else{userPause=true;audio.pause();}emit();}
   async function pause(){userPause=true;audio.pause();emit();}
   async function stop(){userPause=true;audio.pause();audio.currentTime=0;positionMs=0;emit();}
   function seek(ms){
@@ -462,6 +498,9 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function onPlay(e){
     if(e.target!==audio||swapping) return;
     userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();if(!bgActive) startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();
+    // ГАРАНТИЯ ФОНА: любой успешный старт на скрытой странице обязан
+    // уехать на сырой элемент — графовый в фоне играет молча (см. swapToBg).
+    if(pageHidden() && !bgActive) swapToBg();
   }
   function onPause(e){
     if(e.target!==audio||swapping) return;
@@ -480,7 +519,8 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     window.__fmResumeOnShow=true;
     bgResumeTries=0;
     resumeContext();
-    if(typeof document!=='undefined' && document.visibilityState==='hidden') swapToBg();
+    bgLog('system pause on active element (hidden='+pageHidden()+')');
+    if(pageHidden()) swapToBg();
     updateBgWatch();
     resumeInBackground();
     emit();
@@ -491,12 +531,15 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
      возврата в приложение, там __fmResumeOnShow отработает как раньше. */
   function resumeInBackground(){
     if(!window.__fmResumeOnShow || !currentTrack) return;
+    // Самолечение: страница скрыта, а мы всё ещё на графовом элементе —
+    // играть на нём в фоне бессмысленно (молчит), уводим на сырой.
+    if(!bgActive && pageHidden() && !userPause){ swapToBg(); }
     if(!audio.paused) return;            // уже пошло — выходим
     if(audio.ended) return;              // конец трека разрулит next()
     if(bgResumeTries>=8) return;
     bgResumeTries++;
     resumeContext();                     // без живого контекста звук не пойдёт
-    try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{}
+    try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(err=>{ bgLog('resumeInBackground: play rejected: '+((err&&err.message)||err)); }); }catch{}
     setTimeout(resumeInBackground, 1300);
   }
   function onEnded(e){
@@ -506,6 +549,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function onError(e){
     if(e.target!==audio||swapping) return;
     const code=audio.error?audio.error.code:0;
+    bgLog('media error: element='+(bgActive?'raw':'fg')+' code='+code+' hidden='+pageHidden());
     if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){
       corsFallback=true;
       try{audio.removeAttribute('crossorigin');}catch{}
@@ -540,8 +584,12 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     const old=audio;
     const pos=(old.currentTime&&old.currentTime>0)?old.currentTime:((positionMs||0)/1000);
     const rate=old.playbackRate||clamp(eq.speed,.25,4);
+    // Сначала поднимаем playback-сессию натива: play() в фоне iOS отклоняет,
+    // пока система не видит активную .playback-сессию.
+    notifyNativeAudio(true);
+    bgLog('swapToBg: pos='+pos.toFixed(1)+' src='+String(src).slice(0,64));
     swapping=true;
-    audio=bgEl; bgActive=true;
+    audio=bgEl; bgActive=true; bgPlayFails=0;
     try{ old.pause(); }catch{}
     try{
       bgEl.pause();
@@ -555,11 +603,24 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       bgEl.addEventListener('loadedmetadata',doSeek,{once:true});
       const p=bgEl.play();
       if(p&&typeof p.catch==='function'){
-        p.then(doSeek).catch(()=>{ if(bgActive&&!userPause){ swapping=false; swapToFg(); } });
+        p.then(()=>{ bgLog('swapToBg: raw play ok'); doSeek(); })
+         .catch(err=>{
+            bgPlayFails++;
+            bgLog('swapToBg: raw play rejected: '+((err&&err.message)||err)+' (fails='+bgPlayFails+')');
+            // В ФОНЕ НЕ ОТКАТЫВАЕМСЬ: откат на графовый элемент = тишина
+            // навсегда (WebAudio suspended). Сторож каждые 1.5с повторит
+            // play(), а натив тем временем поднимет playback-сессию.
+            // Откатываемся только если страница на самом деле видима.
+            if(!pageHidden() && bgActive && !userPause && bgPlayFails>=3){
+              bgLog('swapToBg: page visible -> rollback to fg element');
+              swapToFg();
+            }
+         });
       } else doSeek();
-    }catch{ swapping=false; swapToFg(); }
+    }catch(e){ bgLog('swapToBg: threw: '+e); }
     swapping=false;
     stopSpectrum();
+    startBgWatch(); // гарантируем повторы, даже если visibilitychange не пришёл
     emit();
   }
   /* swapToFg: возвращаем графовый элемент (EQ/громкость/спектр) и синхроним
@@ -570,6 +631,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     const old=bgEl;
     const pos=(old.currentTime&&old.currentTime>0)?old.currentTime:((positionMs||0)/1000);
     const wasPlaying=!old.paused&&!old.ended&&!userPause;
+    bgLog('swapToFg: pos='+pos.toFixed(1)+' wasPlaying='+wasPlaying);
     swapping=true;
     audio=fgEl; bgActive=false;
     try{ old.pause(); }catch{}
@@ -601,27 +663,43 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       startSpectrum();
     }
     emit();
+    updateBgWatch();
   }
   /* Триггеры ухода в фон: событие страницы (visibilitychange) И прямой вызов
      из натива (__fmOnAppBackground из didEnterBackground) — второй работает,
      даже если WebKit не меняет visibilityState у WKWebView. Оба идемпотентны. */
   function onAppHidden(){
+    bgLog('app hidden: bg='+bgActive+' paused='+audio.paused+' userPause='+userPause);
+    // Нативу сразу говорим «играет»: playback-сессия должна быть активна
+    // ДО того, как страница попробует play() в фоне.
+    if(currentTrack && !userPause && !audio.ended) notifyNativeAudio(true);
     swapToBg();          // главный фикс: в фоне играет сырой элемент
     resumeContext();     // граф поднимаем заранее — для быстрого возврата
     stopSpectrum();
     updateBgWatch();
   }
   function onAppShown(){
-    stopBgWatch();
+    bgLog('app shown: bg='+bgActive+' paused='+audio.paused);
     swapToFg();          // возвращаем EQ/громкость/спектр
     resumeContext();
     if(window.__fmResumeOnShow && currentTrack && audio.paused){
       window.__fmResumeOnShow=false;
       const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{});
     } else if(!audio.paused){ startSpectrum(); }
+    updateBgWatch();
   }
   window.__fmOnAppBackground=onAppHidden;
   window.__fmOnAppForeground=onAppShown;
+  /* Конец системной прерывания (звонок/Siri): натив дёргает это после
+     повторной активации сессии — возвращаем звук, если просили играть. */
+  window.__fmOnAudioInterruptionEnd=function(){
+    bgLog('interruption end: paused='+audio.paused+' userPause='+userPause);
+    resumeContext();
+    if(currentTrack && !userPause && !audio.ended && audio.paused){
+      const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{});
+    }
+    updateBgWatch();
+  };
   if(typeof document!=='undefined'){
     document.addEventListener('visibilitychange',()=>{
       if(document.visibilityState==='hidden') onAppHidden();

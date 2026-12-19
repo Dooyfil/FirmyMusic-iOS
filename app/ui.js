@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 6.40 — РЕДИЗАЙН (OBSIDIAN) + фикс фонового звука (два аудио-элемента).
+/* FirmyMusic 7.0 — РЕДИЗАЙН (OBSIDIAN) + фикс фонового звука (два аудио-элемента).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -650,9 +650,13 @@
       const key = t ? (String(t.id||'')+'|'+String(t.title||'')+'|'+String(t.artist||'')) : '';
       if(key !== lastMsKey){
         lastMsKey = key;
+        // новый трек — свёрнутая карточка текста возвращается на место
+        const lc = $('lyricsCard'); if(lc) lc.hidden = false;
         if(window.FirmyMobileBridge) window.FirmyMobileBridge.syncMediaSession(st);
       }
     }catch{ /* noop */ }
+    // большой текст (7.0) обновляется вместе с обычным
+    try{ renderBigLyrics(st); }catch{ /* noop */ }
   }
 
   /* ================= controls ================= */
@@ -903,6 +907,13 @@
   function renderSearchResults(items){
     const host = $('searchList');
     if(!host) return;
+    // панель результата (7.0): сколько нашлось + «играть всё» / «перемешать»
+    const rb = $('resBar');
+    if(rb){
+      const n = (items && items.length) || 0;
+      rb.hidden = !n;
+      setTxt($('resCount'), n + ' треков');
+    }
     if(!items || !items.length){
       host.innerHTML = listNote
         ? '<div class="empty err">⚠ Треки не загрузились<br>' + listNote + '</div>'
@@ -962,6 +973,7 @@
   function fillDetailRows(tracks, pick){
     const box=$('plTracks');
     if(!box) return;
+    fillDetailRows._tracks = tracks || [];
     const curId = String((M.getState().currentTrack||{}).id ?? '');
     box.innerHTML = tracks.map((t,i)=>{
       const cover = t.cover ? '<img src="'+esc(t.cover)+'" alt="">' : '♪';
@@ -1431,6 +1443,170 @@
   }
 
 
+  /* ================= 7.0: НОВЫЕ БЫСТРЫЕ ДЕЙСТВИЯ ================= */
+
+  /* ---- Главная: плитки-действия ---- */
+  const bq = $('btnQuickRandom');
+  if(bq) bq.addEventListener('click', async ()=>{
+    try{
+      const all = (M.allTracks && M.allTracks()) || [];
+      if(!all.length){ toast('Нет треков — добавь музыку или войди в VK'); return; }
+      const pick = all[Math.floor(Math.random()*all.length)];
+      await M.playTrack(pick, all);
+      toast('Случайный трек ◈');
+    }catch(e){ toast((e && e.message) || String(e)); }
+  });
+  const bw = $('btnQuickWave');
+  if(bw) bw.addEventListener('click', async ()=>{
+    try{
+      if(M.getState().wave){ toast('Волна уже играет ≈'); return; }
+      await M.startWave();
+      toast('Моя волна запущена ≈');
+    }catch(e){ toast((e && e.message) || String(e)); }
+  });
+  const be = $('btnQuickEq');
+  if(be) be.addEventListener('click', ()=>{ try{ openEq(); }catch(e){ fmErr('openEq', (e && e.message) || e); } });
+
+  /* ---- Большой текст песни: полноэкранный оверлей ---- */
+  const blEl = $('bigLyrics');
+  function bigLyricsOpen(){ return !!(blEl && !blEl.hidden); }
+  function renderBigLyrics(st){
+    if(!bigLyricsOpen()) return;
+    const t = st.currentTrack;
+    setTxt($('blTitle'), t ? (st.title || t.title || '—') : 'Ничего не играет');
+    setTxt($('blArtist'), t ? (st.artist || st.currentTrack.artist || '') : '');
+    const main = $('blMain');
+    if(!main) return;
+    const l = st.lyrics || {};
+    const lines = l.syncedLines || [];
+    const plain = l.plainLines || [];
+    let idx = -1;
+    if(lines.length && M.currentLyricIndex) idx = M.currentLyricIndex();
+    if(lines.length && idx >= 0){
+      const line = lines[idx], next = lines[idx+1];
+      const start = Number(line.timeMs || 0);
+      const end = (next && Number(next.timeMs) > start) ? Number(next.timeMs) : start + 4000;
+      const prog = clamp((st.positionMs - start) / Math.max(500, end - start), 0, 1);
+      if(window.FirmyKaraoke) window.FirmyKaraoke.render(main, line.text || '', prog);
+      else setTxt(main, line.text || '');
+      setTxt($('blNextLine'), next ? (next.text || '') : '');
+    } else if(plain.length){
+      main._firmyKara = null;
+      main.textContent = plain.slice(0, 4).join('\n');
+      setTxt($('blNextLine'), '');
+    } else {
+      main._firmyKara = null;
+      setTxt(main, t ? (l.loading ? 'Ищу текст…' : 'Текст не найден') : 'Включи трек — текст появится здесь');
+      setTxt($('blNextLine'), '');
+    }
+    const dur = st.durationMs || 0, pos = st.positionMs || 0;
+    setTxt($('blTimeCur'), fmtMs(pos));
+    setTxt($('blTimeDur'), fmtMs(dur));
+    const pr = $('blProg');
+    if(pr) pr.style.width = (dur > 0 ? clamp(pos / dur * 100, 0, 100) : 0) + '%';
+    const bp = $('blPlay');
+    if(bp) bp.classList.toggle('is-playing', st.playbackStatus === 'Playing');
+  }
+  function openBigLyrics(){
+    if(!blEl) return;
+    blEl.hidden = false;
+    try{ renderBigLyrics(M.getState()); }catch(e){ fmErr('bigLyrics', (e && e.message) || e); }
+  }
+  function closeBigLyrics(){ if(blEl) blEl.hidden = true; }
+  const bbl = $('btnBigLyrics'); if(bbl) bbl.addEventListener('click', openBigLyrics);
+  const blc = $('bigLyricsClose'); if(blc) blc.addEventListener('click', closeBigLyrics);
+  const blp = $('blPlay'); if(blp) blp.addEventListener('click', ()=>M.toggle());
+  const bln = $('blNextBtn'); if(bln) bln.addEventListener('click', ()=>M.next());
+  const blpr = $('blPrev'); if(blpr) blpr.addEventListener('click', ()=>M.previous());
+
+  /* карточка текста можно свернуть (✕) — при смене трека возвращается сама */
+  const lcBtn = $('btnLyricsClose');
+  if(lcBtn) lcBtn.addEventListener('click', ()=>{
+    const card = $('lyricsCard');
+    if(card) card.hidden = true;
+    toast('Текст свёрнут — вернётся со следующим треком');
+  });
+
+  /* ---- Поиск: жанры одним тапом ---- */
+  document.querySelectorAll('.genre').forEach(b=>b.addEventListener('click', async ()=>{
+    const g = b.getAttribute('data-genre');
+    document.querySelectorAll('.genre').forEach(x=>x.classList.toggle('active', x===b));
+    const inp = $('searchInput');
+    if(inp) inp.value = g;
+    showTab('search');
+    await doSearch();
+  }));
+
+  /* ---- Поиск: играть всё / перемешать результат ---- */
+  function shuffled(list){
+    const a = (list || []).slice();
+    for(let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+  const bpa = $('btnPlayAllResults');
+  if(bpa) bpa.addEventListener('click', async ()=>{
+    const items = searchResults || [];
+    if(!items.length){ toast('Пусто — сначала найди треки'); return; }
+    try{ await M.playTrack(items[0], items); showTab('home'); }
+    catch(e){ toast((e && e.message) || String(e)); }
+  });
+  const bsr = $('btnShuffleResults');
+  if(bsr) bsr.addEventListener('click', async ()=>{
+    const items = searchResults || [];
+    if(!items.length){ toast('Пусто — сначала найди треки'); return; }
+    try{ const q = shuffled(items); await M.playTrack(q[0], q); showTab('home'); toast('Перемешано ◈'); }
+    catch(e){ toast((e && e.message) || String(e)); }
+  });
+
+  /* ---- Медиа: фильтр плейлистов ---- */
+  function applyPlFilter(){
+    const inp = $('plSearchInput'), grid = $('plList');
+    if(!inp || !grid) return;
+    const q = inp.value.trim().toLowerCase();
+    let shown = 0;
+    Array.from(grid.children).forEach(card=>{
+      const hit = !q || String(card.textContent || '').toLowerCase().indexOf(q) >= 0;
+      card.hidden = !hit;
+      if(hit) shown++;
+    });
+    const nm = $('plNoMatch');
+    if(nm) nm.hidden = !(q && shown === 0);
+  }
+  const plsi = $('plSearchInput');
+  if(plsi) plsi.addEventListener('input', applyPlFilter);
+  // после любого перерендера сетки фильтр применяется заново
+  const _renderPlaylists = renderPlaylists;
+  renderPlaylists = async function(){ const r = await _renderPlaylists(); applyPlFilter(); return r; };
+
+  /* ---- Медиа: играть весь открытый плейлист ---- */
+  async function playDetail(shuffle){
+    const tracks = (fillDetailRows._tracks || []);
+    if(!tracks.length){ toast('В плейлисте пока нет треков'); return; }
+    try{
+      const list = shuffle ? shuffled(tracks) : tracks;
+      await M.playTrack(list[0], list);
+      showTab('home');
+      if(shuffle) toast('Перемешано ◈');
+    }catch(e){ toast((e && e.message) || String(e)); }
+  }
+  const bpall = $('btnPlPlayAll'); if(bpall) bpall.addEventListener('click', ()=>playDetail(false));
+  const bpsh = $('btnPlShuffle'); if(bpsh) bpsh.addEventListener('click', ()=>playDetail(true));
+
+  /* ---- Ещё: очистка данных ---- */
+  const bch = $('btnClearHistory');
+  if(bch) bch.addEventListener('click', ()=>{
+    try{ localStorage.removeItem(QH_KEY); }catch{}
+    renderFindHint();
+    toast('История поиска очищена');
+  });
+  const brc = $('btnResetCache');
+  if(brc) brc.addEventListener('click', ()=>{
+    try{ localStorage.removeItem('firmypower-listening-history'); }catch{}
+    try{ localStorage.removeItem(QH_KEY); }catch{}
+    renderFindHint();
+    toast('Кэш очищен — настройки сохранены');
+  });
+
   /* ================= state wiring ================= */
   let homeTick = false;
   let queueTick = false;
@@ -1455,6 +1631,7 @@
   setInterval(()=>{
     const st = M.getState();
     if(!st.currentTrack) return;
+    if(bigLyricsOpen()){ try{ renderBigLyrics(st); }catch{ /* noop */ } }
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     const seekEl = $('seek');
     // Seek обновляет renderNowPlaying на каждом timeupdate (4 раза/с).
@@ -1510,6 +1687,14 @@
       add('Текущий трек', st.currentTrack ? (st.currentTrack.title + ' — ' + st.currentTrack.artist) : 'нет');
       add('Очередь', ((st.currentQueue || []).length) + ' треков');
     }catch(e){ add('Плеер', 'getState: ' + ((e && e.message) || e)); }
+    try{
+      const a = M.audio;
+      add('Аудио-элемент', (a ? (a.paused ? 'пауза' : 'играет') : '?')
+        + ' · src=' + String((a && (a.currentSrc || a.src)) || '').slice(0, 60));
+    }catch(e){ add('Аудио-элемент', 'ошибка: ' + ((e && e.message) || e)); }
+    const bgl = window.__fmBgLog || [];
+    add('Фоновый лог', bgl.length ? ('последние ' + Math.min(16, bgl.length)) : 'нет данных');
+    bgl.slice(-16).forEach(x => L.push('   · ' + x));
     try{
       const pls = await M.listPlaylists();
       add('Плейлисты', pls.length ? pls.map(p => p.name + ' (' + (p.tracks || []).length + ')').join(', ') : 'НЕТ (!)');
@@ -1579,7 +1764,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '6.40';
+      const v = document.documentElement.getAttribute('data-version') || '7.0';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1591,7 +1776,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '33') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '34') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

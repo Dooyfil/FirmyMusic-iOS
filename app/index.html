@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="33" data-version="6.40" data-theme="pulse">
+<html lang="ru" data-build="34" data-version="7.0" data-theme="pulse">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
@@ -30,7 +30,7 @@
           <div class="logo-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <span class="ver-chip" id="verChip">6.40</span>
+      <span class="ver-chip" id="verChip">7.0</span>
       <button class="vk-pill" id="btnVk">
         <span class="vk-dot"></span>
         <span id="btnVkLabel">Вход</span>
@@ -53,7 +53,7 @@
             </span>
           </div>
 
-          <!-- ГЕРОЙ: большая обложка по центру + метаданные под ней (OBSIDIAN 6.40) -->
+          <!-- ГЕРОЙ: большая обложка по центру + метаданные под ней (OBSIDIAN 7.0) -->
           <div class="p-hero">
             <div class="art-wrap">
               <i class="art-halo" aria-hidden="true"></i>
@@ -109,14 +109,38 @@
           <div class="vol-row">
             <span class="vol-ico">VOL</span>
             <input type="range" id="vol" min="0" max="100" value="85">
+            <span class="vol-val" id="volVal">85</span>
           </div>
         </div>
 
+        <!-- БЫСТРЫЕ ДЕЙСТВИЯ — крупные стеклянные плитки (7.0) -->
+        <div class="qa-grid">
+          <button class="qa" id="btnQuickRandom">
+            <span class="qa-ico">◈</span>
+            <span class="qa-txt"><span class="qa-t">СЛУЧАЙНЫЙ</span><span class="qa-s">трек из всей музыки</span></span>
+          </button>
+          <button class="qa" id="btnQuickWave">
+            <span class="qa-ico">≈</span>
+            <span class="qa-txt"><span class="qa-t">МОЯ ВОЛНА</span><span class="qa-s">бесконечный поток</span></span>
+          </button>
+          <button class="qa" id="btnBigLyrics">
+            <span class="qa-ico">Aa</span>
+            <span class="qa-txt"><span class="qa-t">БОЛЬШОЙ ТЕКСТ</span><span class="qa-s">строки во весь экран</span></span>
+          </button>
+          <button class="qa" id="btnQuickEq">
+            <span class="qa-ico">EQ</span>
+            <span class="qa-txt"><span class="qa-t">ЭКВАЛАЙЗЕР</span><span class="qa-s">звук и пресеты</span></span>
+          </button>
+        </div>
+
         <!-- ТЕКСТ ПЕСНИ -->
-        <div class="lyrics glass">
+        <div class="lyrics glass" id="lyricsCard">
           <div class="lyrics-head">
             <span>ТЕКСТ ТРЕКА</span>
-            <span id="lyricsStatus">—</span>
+            <span class="lyrics-head-r">
+              <span id="lyricsStatus">—</span>
+              <button id="btnLyricsClose" hidden aria-label="Закрыть">✕</button>
+            </span>
           </div>
           <div class="lyrics-main" id="lyricsLine">Включи трек — текст появится здесь</div>
           <div class="lyrics-next" id="lyricsNext"></div>
@@ -162,12 +186,29 @@
 
         <div class="find-hint" id="findHint" hidden></div>
 
+        <!-- ЖАНРЫ ОДНИМ ТАПОМ — крупные стеклянные плитки (7.0) -->
+        <div class="genre-grid" id="genreGrid">
+          <button class="genre" data-genre="Рок"><i class="g1"></i><span>РОК</span></button>
+          <button class="genre" data-genre="Поп"><i class="g2"></i><span>ПОП</span></button>
+          <button class="genre" data-genre="Рэп"><i class="g3"></i><span>РЭП</span></button>
+          <button class="genre" data-genre="Электроника"><i class="g4"></i><span>ЭЛЕКТРО</span></button>
+          <button class="genre" data-genre="Джаз"><i class="g5"></i><span>ДЖАЗ</span></button>
+          <button class="genre" data-genre="Саундтрек"><i class="g6"></i><span>САУНДТРЕК</span></button>
+        </div>
+
         <div class="chips sticky-chips">
           <button class="chip" id="btnMyTracks"><b>♥</b> МОИ ТРЕКИ</button>
           <button class="chip" id="btnRecs"><b>✦</b> РЕКОМЕНДАЦИИ</button>
           <button class="chip" id="btnFav"><b>★</b> ИЗБРАННОЕ</button>
           <button class="chip" id="btnHistory"><b>↻</b> НЕДАВНИЕ</button>
           <button class="chip" id="btnRefresh"><b>⟳</b> ОБНОВИТЬ</button>
+        </div>
+
+        <!-- счётчик найденного + быстрый переход в очередь (7.0) -->
+        <div class="res-bar" id="resBar" hidden>
+          <span class="res-count" id="resCount">0 треков</span>
+          <button class="ghost-btn sm" id="btnPlayAllResults">▶ ИГРАТЬ ВСЁ</button>
+          <button class="ghost-btn sm" id="btnShuffleResults">◈ ПЕРЕМЕШАТЬ</button>
         </div>
 
         <div class="rows" id="searchList"></div>
@@ -196,7 +237,15 @@
         </div>
 
         <div id="plBrowse">
+          <!-- поиск по плейлистам — фильтрует плитки на лету (7.0) -->
+          <div class="find glass find-sm">
+            <span class="find-ico">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            </span>
+            <input id="plSearchInput" placeholder="Фильтр плейлистов" autocomplete="off">
+          </div>
           <div class="pl-grid" id="plList"></div>
+          <div class="empty" id="plNoMatch" hidden>Ничего не найдено</div>
         </div>
 
         <!-- открывается ТОЛЬКО по тапу на плейлист: его треки и выбор песни -->
@@ -207,6 +256,10 @@
               <div class="v-kicker">ПЛЕЙЛИСТ</div>
               <h2 id="plDetailName">Плейлист</h2>
               <p id="plDetailMeta">0 треков</p>
+            </div>
+            <div class="head-btns">
+              <button class="ghost-btn" id="btnPlPlayAll">▶ ИГРАТЬ</button>
+              <button class="ghost-btn" id="btnPlShuffle">◈ ПЕРЕМЕШАТЬ</button>
             </div>
           </div>
           <div class="rows" id="plTracks"></div>
@@ -334,6 +387,26 @@
           </div>
         </div>
 
+        <div class="sec-label">ДАННЫЕ</div>
+        <div class="card glass">
+          <div class="line">
+            <span class="badge">⌫</span>
+            <div class="line-txt">
+              <div class="line-t">История поиска</div>
+              <div class="line-s">Чипы-подсказки под строкой поиска</div>
+            </div>
+            <button class="ghost-btn" id="btnClearHistory">ОЧИСТИТЬ</button>
+          </div>
+          <div class="line">
+            <span class="badge">↻</span>
+            <div class="line-txt">
+              <div class="line-t">Сброс кэша</div>
+              <div class="line-s">История прослушиваний и локальные данные — настройки останутся</div>
+            </div>
+            <button class="ghost-btn" id="btnResetCache">СБРОСИТЬ</button>
+          </div>
+        </div>
+
         <div class="sec-label">ДИАГНОСТИКА</div>
         <div class="card glass">
           <div class="line col">
@@ -354,8 +427,8 @@
           <div class="about-logo">
             <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
           </div>
-          <div class="about-name">FirmyMusic 6.40</div>
-          <div class="about-sub">ФОН · VK-ПЛЕЙЛИСТЫ · BUILD 33</div>
+          <div class="about-name">FirmyMusic 7.0</div>
+          <div class="about-sub">ФОН · VK-ПЛЕЙЛИСТЫ · BUILD 34</div>
           <div class="about-sub dim">Мобильная версия плеера FirmyPower</div>
         </div>
       </section>
@@ -420,6 +493,33 @@
       <div class="sheet-foot">
         <span id="eqPresetName">Свой</span>
         <button class="ghost-btn" id="eqReset">СБРОСИТЬ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= БОЛЬШОЙ ТЕКСТ ПЕСНИ (7.0) ================= -->
+  <div class="big-lyrics" id="bigLyrics" hidden>
+    <div class="bl-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+    <button class="bl-close" id="bigLyricsClose" aria-label="Закрыть">✕</button>
+    <div class="bl-head">
+      <span class="bl-kicker">ТЕКСТ ПЕСНИ</span>
+      <span class="bl-title" id="blTitle">—</span>
+      <span class="bl-artist" id="blArtist"></span>
+    </div>
+    <div class="bl-body">
+      <div class="bl-main" id="blMain">Включи трек — текст появится здесь</div>
+      <div class="bl-next" id="blNextLine"></div>
+    </div>
+    <div class="bl-foot">
+      <div class="bl-times"><span id="blTimeCur">0:00</span><span id="blTimeDur">0:00</span></div>
+      <div class="bl-prog"><i id="blProg"></i></div>
+      <div class="bl-ctrl">
+        <button class="sq" id="blPrev" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg></button>
+        <button class="play bl-play" id="blPlay" aria-label="Плей / пауза">
+          <svg class="ico-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5L8 5.5z"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5.5" width="3.2" height="13" rx="1.1"/><rect x="13.8" y="5.5" width="3.2" height="13" rx="1.1"/></svg>
+        </button>
+        <button class="sq" id="blNextBtn" aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
       </div>
     </div>
   </div>
