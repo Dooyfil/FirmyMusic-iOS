@@ -34,7 +34,19 @@
   /* Обычный текст → тайминг по длительности трека, чтобы karaoke шёл строка в строку */
   function synthesizePlain(lines,durationMs){const texts=(Array.isArray(lines)?lines:[]).map(x=>String(x||'').trim()).filter(Boolean);const n=texts.length;if(!n)return [];const dur=Math.max(5000,Number(durationMs)||0);const start=dur*0.04;const usable=Math.max(1000,dur*0.88-start);const weights=texts.map(t=>Math.max(8,t.length));const total=weights.reduce((a,b)=>a+b,0);let cursor=start;return texts.map((text,i)=>{const timeMs=Math.round(cursor);cursor+=usable*(weights[i]/total);return {timeMs,text};});}
 
-  const audio=new Audio();audio.preload='metadata';audio.crossOrigin='anonymous';
+  /* ДВА аудио-элемента (фикс фона 6.40):
+     - fgEl «графовый» — звук идёт через WebAudio (EQ, громкость, спектр).
+       НО WebKit при уходе страницы в фон ПРЕКРАЩАЕТ обработку WebAudio-графа:
+       элемент продолжает крутить время, а звук не идёт — это и был наш баг
+       (паузы нет, время идёт, звука нет). Из фона граф НЕ починить.
+     - bgEl «сырой» — обычный <audio> БЕЗ WebAudio: её звук в фоне идёт всегда
+       (стандартный путь WKWebView + UIBackgroundModes=audio).
+     Переменная audio всегда указывает на АКТИВНЫЙ элемент: уход в фон →
+     переключение на bgEl, возврат → обратно на fgEl (с позицией и треком). */
+  const fgEl=new Audio();fgEl.preload='metadata';fgEl.crossOrigin='anonymous';
+  const bgEl=new Audio();bgEl.preload='metadata';
+  let audio=fgEl;
+  let bgActive=false;let swapping=false;
   let corsFallback=false; // если сервер не отдаёт CORS — играем без EQ, но со звуком
   let eqBypassed=false;
   let ctx=null;let sourceNode=null;let preamp=null;let eqNodes=[];let stereoPanner=null;let compressor=null;let limiter=null;let outputGain=null;let analyser=null;let reverb=null;let reverbGain=null;let audioConnected=false;
@@ -94,9 +106,10 @@
   }
   function startBgWatch(){ if(bgWatch) return; bgTickN=0; bgWatch=setInterval(bgTick,1500); bgTick(); }
   function stopBgWatch(){ if(bgWatch){ clearInterval(bgWatch); bgWatch=null; } }
-  /* Наблюдение включается только когда приложение свёрнуто И трек должен идти */
+  /* Наблюдение включается, когда приложение свёрнуто (или уже переключились
+     на сырой элемент) И трек должен идти */
   function updateBgWatch(){
-    const hidden = typeof document!=='undefined' && document.visibilityState==='hidden';
+    const hidden = bgActive || (typeof document!=='undefined' && document.visibilityState==='hidden');
     if(hidden && currentTrack && !userPause && !audio.ended) startBgWatch();
     else stopBgWatch();
   }
@@ -131,14 +144,17 @@
     try{ sourceNode.disconnect(); }catch{}
     try{ sourceNode.connect(ctx.destination); eqBypassed=true; }catch{}
   }
-  async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(audio);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
+  async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(fgEl);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
   /* Громкость: на iOS audio.volume ИГНОРИРУЕТСЯ (всегда читается 1) —
      поэтому реальная громкость живёт в outputGain звукового графа.
      Пока граф не создан (до первого трека) — ставим в audio.volume. */
   function applyVolumeNodes(){
     const v=clamp(eq.volume,0,1);
     const graph=Boolean(ctx&&audioConnected&&outputGain&&!eqBypassed);
-    try{audio.volume=graph?1:v;}catch{ /* noop */ }
+    // графовый элемент всегда на полной громкости (ею рулит outputGain),
+    // сырой фоновый — на «нашей», если платформа умеет (iOS игнорирует)
+    try{fgEl.volume=graph?1:v;}catch{ /* noop */ }
+    try{ if(bgActive) bgEl.volume=v; }catch{ /* noop */ }
     if(outputGain)outputGain.gain.value=graph?v:1;
   }
   /* «Полнота» (reverb): ветка с ConvolverNode подключается ТОЛЬКО когда она
@@ -257,7 +273,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function trackSource(track){return track?.src||track?.path||track?.url||track?.location||'';}
   function generatedArtwork(track){const key=`${track?.artist||''}-${trackTitle(track)}`;if(artworkCache.has(key))return artworkCache.get(key);const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const c=canvas.getContext('2d');let hash=0;for(const ch of key)hash=(hash*31+ch.charCodeAt(0))>>>0;const hue1=hash%360;const hue2=(hue1+80+(hash%120))%360;const g=c.createLinearGradient(0,0,256,256);g.addColorStop(0,`hsl(${hue1} 90% 45%)`);g.addColorStop(1,`hsl(${hue2} 90% 35%)`);c.fillStyle=g;c.fillRect(0,0,256,256);c.fillStyle='rgba(255,255,255,.16)';c.beginPath();c.arc(190,55,85,0,Math.PI*2);c.fill();c.fillStyle='rgba(255,255,255,.95)';c.font='bold 72px Segoe UI';c.textAlign='center';c.fillText((track?.artist||trackTitle(track)).slice(0,1).toUpperCase(),128,155);const data=canvas.toDataURL('image/png');artworkCache.set(key,data);return data;}
 
-  async function playTrack(track,queueList=null){if(!track)return {ok:false};lastError='';const newId=track.id||trackSource(track);if(newId!==currentTrackId){lyrics={ok:true,found:false,syncedLines:[],plainLines:[]};transcriptionKey='';transcriptionRunning=false;emit();}currentTrack=track;currentTrackId=newId;if(Array.isArray(queueList)&&queueList.length){currentQueue=queueList;explicitQueue=true;}else{currentQueue=queue();}await ensureContext();recordPlay(track);let src=trackSource(track);if(!src&&track.originalSrc)src=track.originalSrc;if(!src){lastError='Нет источника трека';emit();return {ok:false,error:lastError};}try{const prepared=await window.firmy.prepareMusicSource(src);currentSource=prepared;userPause=true;/* пауза при смене трека — это НЕ системная, resumeInBackground не должен её «лечить» */audio.pause();if(hls){hls.destroy();hls=null;}corsFallback=false;try{ if(eqBypassed && audioConnected) connectEqChain(); }catch{} try{audio.crossOrigin='anonymous';}catch{} if(/\.m3u8(?:$|[?#])/i.test(prepared)&&window.Hls&&window.Hls.isSupported()&&!prepared.startsWith('file:')){hls=new window.Hls();hls.loadSource(prepared);hls.attachMedia(audio);}else{audio.src=prepared;audio.load();}audio.playbackRate=clamp(eq.speed,.25,4);applyEQ();await audio.play();lastError='';await refreshLyrics();emit();return {ok:true};}catch(err){const msg=(err&&err.message)||String(err);if(/interrupted by a call to (pause|load|stop)/i.test(msg))return {ok:true,interrupted:true};lastError=msg;emit();return {ok:false,error:lastError};}}
+  async function playTrack(track,queueList=null){if(!track)return {ok:false};lastError='';const newId=track.id||trackSource(track);if(newId!==currentTrackId){lyrics={ok:true,found:false,syncedLines:[],plainLines:[]};transcriptionKey='';transcriptionRunning=false;emit();}currentTrack=track;currentTrackId=newId;if(Array.isArray(queueList)&&queueList.length){currentQueue=queueList;explicitQueue=true;}else{currentQueue=queue();}await ensureContext();recordPlay(track);let src=trackSource(track);if(!src&&track.originalSrc)src=track.originalSrc;if(!src){lastError='Нет источника трека';emit();return {ok:false,error:lastError};}try{const prepared=await window.firmy.prepareMusicSource(src);currentSource=prepared;userPause=true;/* пауза при смене трека — это НЕ системная, resumeInBackground не должен её «лечить» */audio.pause();if(hls){hls.destroy();hls=null;}corsFallback=false;try{ if(eqBypassed && audioConnected) connectEqChain(); }catch{} try{ if(!bgActive) audio.crossOrigin='anonymous';}catch{ /* в фоне сырому элементу CORS не нужен */ } if(/\.m3u8(?:$|[?#])/i.test(prepared)&&window.Hls&&window.Hls.isSupported()&&!prepared.startsWith('file:')&&!bgActive){hls=new window.Hls();hls.loadSource(prepared);hls.attachMedia(audio);}else{audio.src=prepared;audio.load();}audio.playbackRate=clamp(eq.speed,.25,4);applyEQ();await audio.play();lastError='';await refreshLyrics();emit();return {ok:true};}catch(err){const msg=(err&&err.message)||String(err);if(/interrupted by a call to (pause|load|stop)/i.test(msg))return {ok:true,interrupted:true};lastError=msg;emit();return {ok:false,error:lastError};}}
   async function playAt(index){const list=queue();if(!list.length)return {ok:false};const i=((Number(index)||0)%list.length+list.length)%list.length;return playTrack(list[i],list);}
   function currentIndex(){const list=queue();const i=list.findIndex(x=>x.id===currentTrackId);if(i!==-1)return i;return list.findIndex(x=>trackSource(x)===currentSource);}
   async function next(){
@@ -427,7 +443,28 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     spectrumRaf=requestAnimationFrame(draw);
   }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();});audio.addEventListener('pause',()=>{
+  /* ---------- события АКТИВНОГО элемента (wire на оба элемента) ----------
+     Читают переменную audio (= активный элемент) и игнорируют события
+     неактуального элемента (e.target!==audio): иначе пауза «старого»
+     элемента при уходе/возврате в фон убила бы удержание фонового времени. */
+  function onLoadedMetadata(e){
+    if(e.target!==audio||swapping) return;
+    durationMs=(audio.duration||0)*1000||durationMs;
+    if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}
+    emit();
+  }
+  function onTimeUpdate(e){
+    if(e.target!==audio||swapping) return;
+    positionMs=(audio.currentTime||0)*1000;
+    durationMs=(audio.duration||0)*1000||durationMs;
+    emit();
+  }
+  function onPlay(e){
+    if(e.target!==audio||swapping) return;
+    userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();if(!bgActive) startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();
+  }
+  function onPause(e){
+    if(e.target!==audio||swapping) return;
     if(userPause || !currentTrack || audio.ended){
       // Пауза, которую просили сами (кнопка, смена трека) или конец трека —
       // нативу можно спокойно отдать «false», и флаг фонового
@@ -437,19 +474,17 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       updateBgWatch();
       emit(); return;
     }
-    // СИСТЕМНАЯ пауза: приложение свернули / экран погас / звонок. Раньше мы
-    // тут же писали нативу audioPlaying=false — тот снимал удержание фонового
-    // времени, а <audio> WKWebView оставался на паузе: музыка в фоне умирала.
-    // Теперь: НЕ отдаём «false», поднимаем флаг восстановления и сами жмём
-    // play() снова — playback-сессия (см. ContentView) разрешает играть в фоне.
-    // Плюс (6.30) поднимаем AudioContext: без него звук не пойдёт даже при
-    // крутящемся времени — см. resumeContext().
+    // СИСТЕМНАЯ пауза: экран погас / звонок. Нативу «false» НЕ отдаём
+    // (иначе снимется удержание фонового времени) и уводим трек на СЫРОЙ
+    // элемент — через WebAudio-граф в фоне всё равно молчит (см. swapToBg).
     window.__fmResumeOnShow=true;
     bgResumeTries=0;
     resumeContext();
+    if(typeof document!=='undefined' && document.visibilityState==='hidden') swapToBg();
     updateBgWatch();
     resumeInBackground();
-    emit();});
+    emit();
+  }
   /* Пока приложение свёрнуто, таймеры браузера идут медленнее, но play()
      вызывать можно и нужно: пока играет — просто выходим из цикла.
      8 попыток × ~1.3с ≈ 10 секунд; если не вышло (звонок) — дожидаемся
@@ -463,27 +498,136 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     resumeContext();                     // без живого контекста звук не пойдёт
     try{ const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{}); }catch{}
     setTimeout(resumeInBackground, 1300);
-  }audio.addEventListener('ended',()=>{if(currentTrack)next();else emit();});audio.addEventListener('error',()=>{const code=audio.error?audio.error.code:0;if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){corsFallback=true;try{audio.removeAttribute('crossorigin');}catch{}try{if(ctx&&audioConnected){bypassEqChain();}}catch{}const src=currentSource||audio.currentSrc;if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}return;}lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();});audio.addEventListener('volumechange',emit);audio.addEventListener('ratechange',emit);
+  }
+  function onEnded(e){
+    if(e.target!==audio||swapping) return;
+    if(currentTrack)next(); else emit();
+  }
+  function onError(e){
+    if(e.target!==audio||swapping) return;
+    const code=audio.error?audio.error.code:0;
+    if(!corsFallback&&/^https?:/i.test(currentSource||'')&&code){
+      corsFallback=true;
+      try{audio.removeAttribute('crossorigin');}catch{}
+      try{if(ctx&&audioConnected){bypassEqChain();}}catch{}
+      const src=currentSource||audio.currentSrc;
+      if(src){try{audio.removeAttribute('src');audio.load();audio.src=src;audio.load();audio.play().catch(()=>{});emit();}catch{ /* noop */ }}
+      return;
+    }
+    lastError='Не удалось воспроизвести трек. Проверь формат / URL / CORS / авторизацию / FFmpeg.';emit();
+  }
+  function wireAudio(el){
+    el.addEventListener('loadedmetadata',onLoadedMetadata);
+    el.addEventListener('timeupdate',onTimeUpdate);
+    el.addEventListener('play',onPlay);
+    el.addEventListener('pause',onPause);
+    el.addEventListener('ended',onEnded);
+    el.addEventListener('error',onError);
+    el.addEventListener('volumechange',emit);
+    el.addEventListener('ratechange',emit);
+  }
+  wireAudio(fgEl);wireAudio(bgEl);
+  /* ================= УХОД/ВОЗВРАТ В ФОН =================
+     swapToBg: активным становится СЫРОЙ элемент (без WebAudio) — только так
+     звук в фоне гарантированно идёт (WebKit не обрабатывает граф, когда
+     страница скрыта). Позиция/трек/скорость переносятся; старый элемент
+     ставится на паузу ПОСЛЕ присвоения audio=bgEl, чтобы его pause-событие
+     (e.target!==audio) не сбило фоновое удержание. */
+  function swapToBg(){
+    if(bgActive||swapping||!currentTrack||userPause) return;
+    const src=currentSource||audio.currentSrc||audio.src;
+    if(!src) return;
+    const old=audio;
+    const pos=(old.currentTime&&old.currentTime>0)?old.currentTime:((positionMs||0)/1000);
+    const rate=old.playbackRate||clamp(eq.speed,.25,4);
+    swapping=true;
+    audio=bgEl; bgActive=true;
+    try{ old.pause(); }catch{}
+    try{
+      bgEl.pause();
+      try{ bgEl.removeAttribute('crossorigin'); }catch{} // сырому элементу CORS не нужен
+      bgEl.src=src;
+      bgEl.playbackRate=rate;
+      try{ bgEl.preservesPitch=fgEl.preservesPitch!==false; }catch{}
+      try{ bgEl.volume=clamp(eq.volume,0,1); }catch{}
+      let seeked=false;
+      const doSeek=()=>{ if(seeked) return; seeked=true; try{ if(pos>0.05) bgEl.currentTime=pos; }catch{} };
+      bgEl.addEventListener('loadedmetadata',doSeek,{once:true});
+      const p=bgEl.play();
+      if(p&&typeof p.catch==='function'){
+        p.then(doSeek).catch(()=>{ if(bgActive&&!userPause){ swapping=false; swapToFg(); } });
+      } else doSeek();
+    }catch{ swapping=false; swapToFg(); }
+    swapping=false;
+    stopSpectrum();
+    emit();
+  }
+  /* swapToFg: возвращаем графовый элемент (EQ/громкость/спектр) и синхроним
+     позицию. Если трек сменился, пока были в фоне — перезагружаем src
+     (для m3u8 заново под Hls.js). */
+  function swapToFg(){
+    if(!bgActive||swapping) return;
+    const old=bgEl;
+    const pos=(old.currentTime&&old.currentTime>0)?old.currentTime:((positionMs||0)/1000);
+    const wasPlaying=!old.paused&&!old.ended&&!userPause;
+    swapping=true;
+    audio=fgEl; bgActive=false;
+    try{ old.pause(); }catch{}
+    try{ old.removeAttribute('src'); old.load(); }catch{}
+    swapping=false;
+    resumeContext();
+    const want=currentSource||'';
+    const have=fgEl.currentSrc||fgEl.src||'';
+    try{
+      if(want && have!==want){
+        // трек сменился в фоне — перезагружаем графовый элемент
+        pendingSeekMs=Math.round(pos*1000);
+        try{ fgEl.crossOrigin='anonymous'; }catch{}
+        if(/\.m3u8(?:$|[?#])/i.test(want) && window.Hls && window.Hls.isSupported() && !want.startsWith('file:')){
+          if(hls){ try{hls.destroy();}catch{} hls=null; }
+          hls=new window.Hls(); hls.loadSource(want); hls.attachMedia(fgEl);
+        }else{
+          fgEl.src=want;
+        }
+      } else if(pos>0.05 && Number.isFinite(fgEl.duration) && fgEl.duration>0){
+        fgEl.currentTime=clamp(pos,0,fgEl.duration);
+      } else if(pos>0.05){
+        fgEl.currentTime=pos;
+      }
+      fgEl.playbackRate=clamp(eq.speed,.25,4);
+    }catch{ /* noop */ }
+    if(wasPlaying){
+      const p=fgEl.play(); if(p&&typeof p.catch==='function') p.catch(()=>{});
+      startSpectrum();
+    }
+    emit();
+  }
+  /* Триггеры ухода в фон: событие страницы (visibilitychange) И прямой вызов
+     из натива (__fmOnAppBackground из didEnterBackground) — второй работает,
+     даже если WebKit не меняет visibilityState у WKWebView. Оба идемпотентны. */
+  function onAppHidden(){
+    swapToBg();          // главный фикс: в фоне играет сырой элемент
+    resumeContext();     // граф поднимаем заранее — для быстрого возврата
+    stopSpectrum();
+    updateBgWatch();
+  }
+  function onAppShown(){
+    stopBgWatch();
+    swapToFg();          // возвращаем EQ/громкость/спектр
+    resumeContext();
+    if(window.__fmResumeOnShow && currentTrack && audio.paused){
+      window.__fmResumeOnShow=false;
+      const p=audio.play(); if(p&&typeof p.catch==='function') p.catch(()=>{});
+    } else if(!audio.paused){ startSpectrum(); }
+  }
+  window.__fmOnAppBackground=onAppHidden;
+  window.__fmOnAppForeground=onAppShown;
   if(typeof document!=='undefined'){
     document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='hidden'){
-        stopSpectrum(); // рисование спектра в фоне — чистый расход батареи
-        // 6.30: включаем сторож контекста/сессии — без него звук в фоне
-        // «умирает», хотя время и треки продолжают идти.
-        resumeContext();
-        updateBgWatch();
-      } else {
-        stopBgWatch();
-        resumeContext(); // WebKit мог усыпить контекст, пока были свернуты
-        if(window.__fmResumeOnShow && currentTrack && audio.paused){
-          // iOS приглушила звук, пока приложение было свёрнуто/экран выключен —
-          // возвращаем воспроизведение (см. обработчик 'pause' выше)
-          window.__fmResumeOnShow=false;
-          audio.play().catch(()=>{});
-        } else if(!audio.paused){ startSpectrum(); }
-      }
+      if(document.visibilityState==='hidden') onAppHidden();
+      else onAppShown();
     });
   }
 
-  window.FirmyMusic={audio,EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
+  window.FirmyMusic={get audio(){return audio;},EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
 })();

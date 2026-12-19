@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 6.30 — БАГФИКС: фон (звук) + VK-плейлисты в Медиа.
+/* FirmyMusic 6.40 — РЕДИЗАЙН (OBSIDIAN) + фикс фонового звука (два аудио-элемента).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -1579,7 +1579,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '6.30';
+      const v = document.documentElement.getAttribute('data-version') || '6.40';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1591,7 +1591,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '32') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '33') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

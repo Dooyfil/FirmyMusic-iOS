@@ -44,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.30 (32)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.40 (33)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -129,6 +129,9 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// iOS может сама усыпить/переключить сессию (экран погас, звонок, Siri) —
     /// тогда звук в фоне пропадает, хотя <audio> крутит время дальше.
     private static var sessionKeepAlive: Timer?
+    /// Слабая ссылка на основную WebView: статическим обработчикам системных
+    /// событий нужно «толкнуть» состояние в страницу (уход/возврат в фон).
+    private static weak var sharedWebView: WKWebView?
 
     /// Возвращает аудиосессию в категорию .playback.
     /// Ключ к фоновому звуку: без неё iOS не выделяет приложению фоновое
@@ -175,6 +178,19 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         sessionKeepAlive = nil
     }
 
+    /// Говорит странице, что приложение ушло в фон / вернулось.
+    /// Нужно, потому что WKWebView не всегда меняет document.visibilityState,
+    /// а без уведомления страница не переключает трек на «сырой» элемент и
+    /// звук в фоне пропадает (см. music-player.js, swapToBg).
+    private static func pushAppState(_ background: Bool) {
+        let js = background
+            ? "try{window.__fmOnAppBackground&&window.__fmOnAppBackground();}catch(e){}"
+            : "try{window.__fmOnAppForeground&&window.__fmOnAppForeground();}catch(e){}"
+        DispatchQueue.main.async {
+            WebPlayerModel.sharedWebView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
     /// Страховка на переход в фон: пока играет трек, не даём системе
     /// повесить приложение в первые секунды, пока audio-режим ещё не
     /// «подхватил» фоновое время.
@@ -201,9 +217,11 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             activatePlaybackSession()
+            pushAppState(false) // страница: вернулись из фона → обратно на граф
         }
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             activatePlaybackSession()
+            pushAppState(true) // страница: ушли в фон → трек на «сырой» элемент
             if pageSaysPlaying {
                 holdBackgroundTask()
                 startSessionKeepAlive() // страховка, если play/pause не пришёл
@@ -439,6 +457,7 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
         wv.scrollView.backgroundColor = .black
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         mainWebView = wv
+        WebPlayerModel.sharedWebView = wv
 
         // 1) ПРЕФЕРЕТ: самодостаточный embedded.html (весь CSS/JS внутри файла).
         //    loadHTMLString не делает НИ ОДНОГО file-запроса — WKWebView физически
