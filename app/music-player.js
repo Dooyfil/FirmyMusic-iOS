@@ -44,6 +44,17 @@
   let spectrumRaf=null;let artworkCache=new Map();
 
   function emit(){const state=snapshot();for(const cb of listeners){try{cb(state);}catch{ /* noop */ }}window.firmy?.updateMusicPlayerState?.(state);}
+  /* Нативной части нужно знать, что звук реально идёт: только при активной
+     playback-сессии iOS выделяет приложению фоновое время, поэтому музыка
+     продолжает играть при сворачивании приложения и выключенном экране. */
+  function notifyNativeAudio(on){
+    try{
+      const n=window.FirmyMobileNative;
+      if(!n) return;
+      if(on && typeof n.audioSession==='function') n.audioSession();
+      if(typeof n.audioPlaying==='function') n.audioPlaying(on);
+    }catch{ /* noop */ }
+  }
   function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,1),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
   function currentLyric(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let cur='';for(const line of synced){if(line.timeMs<=pos)cur=line.text;else break;}return cur||(!synced.length&&lyrics.plainLines?.[0])||'';}
   function availableLyric(){return currentLyric()||lyrics.syncedLines?.[0]?.text||lyrics.plainLines?.[0]||'';}
@@ -267,7 +278,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function setSearch(q){searchQuery=String(q||'');emit();}
   function setFilter(value){filter=value||'all';emit();}
   function setLyrics(text){if(!currentTrack)return;const parsed=parseLrc(text);if(parsed.length){lyrics={ok:true,found:true,syncedLines:parsed,plainLines:parsed.map(x=>x.text),source:'manual'};currentTrack={...currentTrack,syncedLyrics:text};}else{lyrics={ok:true,found:Boolean(text),syncedLines:[],plainLines:String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};currentTrack={...currentTrack,plainLyrics:text};}emit();}
-  async function refreshLyrics(force=false){if(!currentTrack)return;const key=`${currentTrack.id||''}|${currentTrack.artist||''}|${currentTrack.title||''}|${currentTrack.album||''}`;if(!force&&key===lyricsKey&&lyrics.found)return;if(force){transcriptionKey='';}lyricsKey=key;if(currentTrack.syncedLyrics){lyrics={ok:true,found:true,syncedLines:parseLrc(currentTrack.syncedLyrics),plainLines:String(currentTrack.syncedLyrics).replace(/\[[^\]]+\]/g,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}if(currentTrack.plainLyrics){lyrics={ok:true,found:true,syncedLines:[],plainLines:String(currentTrack.plainLyrics).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}try{lyrics=await window.firmy.getLyrics(currentTrack);}catch(err){lyrics={ok:false,found:false,error:err.message};}
+  async function refreshLyrics(force=false){if(!currentTrack)return;const key=`${currentTrack.id||''}|${currentTrack.artist||''}|${currentTrack.title||''}|${currentTrack.album||''}`;if(!force&&key===lyricsKey&&lyrics.found)return;if(force){transcriptionKey='';}lyricsKey=key;if(currentTrack.syncedLyrics){lyrics={ok:true,found:true,syncedLines:parseLrc(currentTrack.syncedLyrics),plainLines:String(currentTrack.syncedLyrics).replace(/\[[^\]]+\]/g,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}if(currentTrack.plainLyrics){lyrics={ok:true,found:true,syncedLines:[],plainLines:String(currentTrack.plainLyrics).split(/\r?\n/).map(x=>x.trim()).filter(Boolean),source:'manual'};emit();return;}try{ lyrics={ok:true,found:false,loading:true,syncedLines:[],plainLines:[]}; emit(); lyrics=await window.firmy.getLyrics(currentTrack);}catch(err){lyrics={ok:false,found:false,error:err.message};}
     normalizeLyrics();
     if(!lyrics||!lyrics.found){ scheduleTranscription(key); }
     emit();}
@@ -364,7 +375,8 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     spectrumRaf=requestAnimationFrame(draw);
   }
 
-  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
+  audio.addEventListener('loadedmetadata',()=>{durationMs=(audio.duration||0)*1000||durationMs;if(pendingSeekMs>0&&Number.isFinite(audio.duration)){try{audio.currentTime=clamp(pendingSeekMs/1000,0,audio.duration);}catch{}pendingSeekMs=0;positionMs=(audio.currentTime||0)*1000;}emit();});audio.addEventListener('timeupdate',()=>{positionMs=(audio.currentTime||0)*1000;durationMs=(audio.duration||0)*1000||durationMs;emit();});audio.addEventListener('play',()=>{notifyNativeAudio(true);emit();startSpectrum();window.__fmResumeOnShow=false;});audio.addEventListener('pause',()=>{
+    notifyNativeAudio(false);
     // Пауза, пришедшая ИЗ ФОНА (iOS приглушила WebView при сворачивании
     // приложения или блокировке экрана) — запоминаем и восстанавливаем
     // при возврате. Пауза, нажатая пользователем на видимом экране, сюда

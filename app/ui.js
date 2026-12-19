@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 5.12 — МИКРО-ОБНОВКА: производительность + фоновое звук.
+/* FirmyMusic 6.0 — ТЕКСТ ПЕСЕН + ФОН + ДИЗАЙН.
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -535,6 +535,7 @@
       const sv = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
       if(Number(seek.value)!==sv) seek.value = sv;
       seek.style.setProperty('--seek-pct', (durMs>0 ? (posMs/durMs)*100 : 0) + '%');
+      seek._lastRender = Date.now(); // 500мс-интервал не должен дублировать запись
     }
 
     $('btnWave').classList.toggle('active', !!st.wave);
@@ -573,18 +574,23 @@
     const box = $('lyricsLine');
     if(!box) return;
 
+    // setTxt пишет в DOM ТОЛЬКО при реальном изменении: раньше status/next
+    // переписывались 4 раза в секунду даже когда ничего не менялось.
+    const clearKara = ()=>{ if(box._karaOn || box._firmyKara){ box._firmyKara=null; box._karaOn=false; box.textContent=''; } };
+
     if(!track){
-      $('lyricsStatus').textContent = '—';
-      box._firmyKara = null;
-      box.textContent = 'Включи трек — текст появится здесь';
-      $('lyricsNext').textContent = '';
+      setTxt($('lyricsStatus'), '—');
+      clearKara();
+      setTxt(box, 'Включи трек — текст появится здесь');
+      setTxt($('lyricsNext'), '');
       return;
     }
-    if(l.transcribing){ $('lyricsStatus').textContent = 'слушаю…'; }
-    else if(l.loading){ $('lyricsStatus').textContent = 'ищу…'; }
-    else if(l.found && lines.length){ $('lyricsStatus').textContent = 'синхронно'; }
-    else if(l.found && plain.length){ $('lyricsStatus').textContent = 'текст'; }
-    else { $('lyricsStatus').textContent = 'нет текста'; }
+    setTxt($('lyricsStatus'),
+      l.transcribing ? 'слушаю…'
+      : l.loading ? 'ищу…'
+      : (l.found && lines.length) ? 'синхронно'
+      : (l.found && plain.length) ? 'текст'
+      : 'нет текста');
 
     let idx = -1;
     if(lines.length && M.currentLyricIndex) idx = M.currentLyricIndex();
@@ -596,16 +602,17 @@
       const end = (next && Number(next.timeMs)>start) ? Number(next.timeMs) : start + 4000;
       const prog = clamp((posMs - start) / Math.max(500, end - start), 0, 1);
       if(window.FirmyKaraoke) window.FirmyKaraoke.render(box, line.text||'', prog);
-      else box.textContent = line.text||'';
-      $('lyricsNext').textContent = next ? (next.text||'') : '';
+      else setTxt(box, line.text||'');
+      box._karaOn = true;
+      setTxt($('lyricsNext'), next ? (next.text||'') : '');
     } else if(plain.length){
-      box._firmyKara = null;
-      box.textContent = plain.slice(0,2).join('\n');
-      $('lyricsNext').textContent = plain[2] || '';
+      clearKara();
+      setTxt(box, plain.slice(0,2).join('\n'));
+      setTxt($('lyricsNext'), plain[2] || '');
     } else {
-      box._firmyKara = null;
-      box.textContent = st.playbackStatus==='Playing' ? 'Текст не найден' : 'Нет текста для этого трека';
-      $('lyricsNext').textContent = '';
+      clearKara();
+      setTxt(box, st.playbackStatus==='Playing' ? 'Текст не найден' : 'Нет текста для этого трека');
+      setTxt($('lyricsNext'), '');
     }
   }
 
@@ -1078,8 +1085,10 @@
     });
   }
   function renderHome(){
-    // подсветка активного тихого действия
-    document.querySelectorAll('.act').forEach(b=>{
+    // подсветка активного тихого действия (NodeList кэшируем: раньше
+    // querySelectorAll выполнялся на каждый тик таймера главной)
+    if(!renderHome._acts) renderHome._acts = Array.from(document.querySelectorAll('.act'));
+    renderHome._acts.forEach(b=>{
       b.classList.toggle('on', !!homeAct && b.getAttribute('data-hact')===homeAct);
     });
     const box = $('homeList');
@@ -1196,12 +1205,17 @@
     if(!st.currentTrack) return;
     const posMs = st.positionMs||0, durMs = st.durationMs||0;
     const seekEl = $('seek');
-    if(seekEl && !seekEl._dragging){
-      seekEl.value = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
+    // Seek обновляет renderNowPlaying на каждом timeupdate (4 раза/с).
+    // Интервал — только страховка, когда движок молчит: не дублируем запись
+    // в стиль, иначе ползунок перерисовывается вдвое чаще нужного.
+    if(seekEl && !seekEl._dragging && (Date.now() - (seekEl._lastRender||0)) > 400){
+      const sv = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
+      if(Number(seekEl.value)!==sv) seekEl.value = sv;
+      seekEl._lastRender = Date.now();
       seekEl.style.setProperty('--seek-pct', (durMs>0 ? (posMs/durMs)*100 : 0)+'%');
     }
-    $('timeCur').textContent = fmtMs(posMs);
-    $('timeDur').textContent = fmtMs(durMs);
+    setTxt($('timeCur'), fmtMs(posMs));
+    setTxt($('timeDur'), fmtMs(durMs));
     const mpb=$('miniProg');
     // transform вместо width: анимация ширины заставляла layout на каждом
     // кадре, scaleX считает только композитор GPU
@@ -1309,7 +1323,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '5.12';
+      const v = document.documentElement.getAttribute('data-version') || '6.0';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1321,7 +1335,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '28') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '29') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

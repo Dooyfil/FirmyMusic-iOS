@@ -44,7 +44,7 @@ struct ContentView: View {
 }
 
 /// Нативное доказательство версии: читает CFBundleShortVersionString/CFBundleVersion
-/// напрямую из Info.plist бинарника. Если вы видите НЕ «5.12 (28)» — на телефоне
+/// напрямую из Info.plist бинарника. Если вы видите НЕ «6.0 (29)» — на телефоне
 /// старое приложение, никакой WebView тут ни при чём.
 struct VersionSplash: View {
     private var shortVer: String {
@@ -123,34 +123,78 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// приглушает WebView ровно в момент ухода приложения в фон/на экран
     /// блокировки — звук обрывается, даже если <audio> физически играет.
     private static var audioSessionStarted = false
+    private static var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+    private static var pageSaysPlaying = false
+
+    /// Возвращает аудиосессию в категорию .playback.
+    /// Ключ к фоновому звуку: без неё iOS не выделяет приложению фоновое
+    /// время, и WKWebView глушится ровно в момент сворачивания приложения
+    /// или выключения экрана — приходилось жать «играть» заново.
+    static func activatePlaybackSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+            try session.setActive(true)
+        } catch { /* noop */ }
+    }
+
+    /// Страница сообщает, идёт ли воспроизведение (событие play/pause).
+    static func setPlaying(_ on: Bool) {
+        let was = pageSaysPlaying
+        pageSaysPlaying = on
+        if on && !was {
+            activatePlaybackSession()
+            if UIApplication.shared.applicationState == .background { holdBackgroundTask() }
+        } else if !on {
+            releaseBackgroundTask()
+        }
+    }
+
+    /// Страховка на переход в фон: пока играет трек, не даём системе
+    /// повесить приложение в первые секунды, пока audio-режим ещё не
+    /// «подхватил» фоновое время.
+    private static func holdBackgroundTask() {
+        guard bgTaskId == .invalid else { return }
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "FirmyPlayback") {
+            releaseBackgroundTask()
+        }
+    }
+
+    private static func releaseBackgroundTask() {
+        guard bgTaskId != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(bgTaskId)
+        bgTaskId = .invalid
+    }
+
     private static func startBackgroundAudio() {
         guard !audioSessionStarted else { return }
         audioSessionStarted = true
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
-        try? session.setActive(true)
+        activatePlaybackSession()
 
         // iOS может деактивировать сессию сама: звонок, Siri, подключение
         // наушников, возврат из background. Возвращаем её в playback.
         let nc = NotificationCenter.default
-        let reactivate: (Notification) -> Void = { _ in
-            do { try session.setActive(true) } catch { /* noop */ }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            activatePlaybackSession()
         }
-        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: reactivate)
-        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: reactivate)
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            activatePlaybackSession()
+            if pageSaysPlaying { holdBackgroundTask() }
+        }
+        nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            releaseBackgroundTask()
+        }
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-            if type == .ended {
-                do { try session.setActive(true) } catch { /* noop */ }
-            }
+            if type == .ended { activatePlaybackSession() }
         }
         // Прерывание на стороне наушников/CarPlay/Bluetooth: переподключаемся.
         nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
                   reason == .oldDeviceUnavailable else { return }
-            do { try session.setActive(true) } catch { /* noop */ }
+            activatePlaybackSession()
         }
     }
 
@@ -307,6 +351,16 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
           openExternal: function(url) {
             try{ window.webkit.messageHandlers.native.postMessage({type:'openExternal', url:url}); }catch(e){}
           },
+          // ФОНОВОЕ ВОСПРОИЗВЕДЕНИЕ: страница сообщает нативной части, что
+          // звук реально идёт. Только при активной playback-сессии iOS даёт
+          // приложению фоновое время — иначе музыка рвётся при сворачивании
+          // или выключении экрана.
+          audioSession: function() {
+            try{ window.webkit.messageHandlers.native.postMessage({type:'audioSession'}); }catch(e){}
+          },
+          audioPlaying: function(on) {
+            try{ window.webkit.messageHandlers.native.postMessage({type:'audioPlaying', on: !!on}); }catch(e){}
+          },
           clipboardGet: function() {
             return new Promise(function(resolve){
               window.__firmyClipboardResolve = resolve;
@@ -462,6 +516,12 @@ final class WebPlayerModel: NSObject, ObservableObject, WKNavigationDelegate, WK
                 let js = "if(window.__firmyClipboardResolve){try{window.__firmyClipboardResolve(\(self.jsonString(clip)));}catch(e){} window.__firmyClipboardResolve=null;}"
                 self.mainWebView?.evaluateJavaScript(js, completionHandler: nil)
             }
+        case "audioSession":
+            // Страница дала событие play — подтверждаем playback-сессию
+            // прямо в момент старта звука (см. activatePlaybackSession).
+            WebPlayerModel.activatePlaybackSession()
+        case "audioPlaying":
+            WebPlayerModel.setPlaying(body["on"] as? Bool ?? false)
         case "fetch":
             handleFetch(body: body, to: sender)
         case "vkBless":

@@ -3,31 +3,31 @@
 .k-chars{display:inline}
 .k-char{
   display:inline-block;
-  color:rgba(255,255,255,.42);
-  opacity:.55;
+  color:rgba(255,255,255,.50);
+  opacity:.6;
   transform:translateY(0);
   transition:color .18s ease, opacity .18s ease, text-shadow .18s ease, transform .18s ease;
   will-change:color,opacity;
 }
 .k-char.k-next{
-  color:rgba(255,255,255,.42);
-  opacity:.55;
+  color:rgba(255,255,255,.50);
+  opacity:.6;
 }
 .k-char.k-done{
-  color:rgba(255,255,255,.78);
+  color:rgba(255,255,255,.84);
   opacity:1;
-  text-shadow:none;
+  text-shadow:0 1px 10px rgba(255,255,255,.14);
 }
 .k-char.k-hot{
   color:#ffffff;
   opacity:1;
-  text-shadow:0 0 12px rgba(255,255,255,.55);
+  text-shadow:0 0 12px rgba(255,255,255,.6), 0 0 30px rgba(255,255,255,.28);
 }
 .k-char.k-word.k-hot{
   color:#ffffff;
   opacity:1;
-  text-shadow:0 0 10px rgba(255,255,255,.6), 0 0 26px rgba(255,255,255,.3);
+  text-shadow:0 0 10px rgba(255,255,255,.65), 0 0 28px rgba(255,255,255,.34);
 }
 .k-char.k-word.k-done{
-  color:rgba(255,255,255,.96);
+  color:rgba(255,255,255,.97);
 }

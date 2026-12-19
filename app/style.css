@@ -79,6 +79,14 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
   background-size:160px 160px;
 }
+/* Кинематографическая виньетка: края экрана уходят в темноту,
+   контент в центре читается ярче. Слой статичен (никаких анимаций)
+   и стоит ПОД доком/шторками — по цене одного градиента. */
+body::after{
+  content:""; position:fixed; inset:0; z-index:3; pointer-events:none;
+  background:radial-gradient(130% 100% at 50% 38%, transparent 52%, rgba(0,0,0,.44) 100%);
+}
+::selection{ background:rgba(255,255,255,.30); color:#fff; }
 
 /* ---------- каркас ---------- */
 .shell{
@@ -88,10 +96,12 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
 }
 .head{ order:1; display:flex; align-items:center; gap:9px; flex:0 0 auto;
   /* Без backdrop-filter: он переразмывал анимированный фон на КАЖДОМ кадре —
-     это была главная причина нагрева. Полупрозрачный градиент + подложка
-     дают тот же «матовый» вид за нулевую цену. */
-  background:var(--glass); background-color:rgba(13,13,15,.66);
-  border:1px solid var(--line); border-radius:22px; padding:9px 11px;
+     это была главная причина нагрева. Градиентная кайма + полупрозрачная
+     подложка дают тот же «матовый» вид за нулевую цену. */
+  background:linear-gradient(155deg, rgba(255,255,255,.075), rgba(255,255,255,.028)) padding-box,
+             linear-gradient(155deg, rgba(255,255,255,.28), rgba(255,255,255,.06) 58%, rgba(255,255,255,.16)) border-box;
+  background-color:rgba(13,13,15,.66);
+  border:1px solid transparent; border-radius:22px; padding:9px 11px;
   box-shadow:var(--shadow), var(--hi); }
 .stage{ order:2; }
 .mini{ order:3; }
@@ -144,18 +154,34 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
   box-shadow:0 26px 56px -24px rgba(0,0,0,.95), inset 0 1px 0 rgba(255,255,255,.18);
 }
 .dock-btn{
-  flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px;
+  flex:1; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px;
   padding:10px 4px 9px; border-radius:19px; border:1px solid transparent;
   background:transparent; color:var(--dimmer);
   font-size:9px; font-weight:900; letter-spacing:.1em; transition:.2s ease;
 }
-.dock-btn svg{ width:23px; height:23px; stroke-width:1.9; transition:.2s ease; }
+.dock-btn svg{ width:23px; height:23px; stroke-width:1.9; transition:.2s ease; position:relative; z-index:1; }
+.dock-btn span{ position:relative; z-index:1; }
 .dock-btn:active{ transform:scale(.94); }
 .dock-btn.active{
   color:#fff; border-color:rgba(255,255,255,.30);
   background:linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.06));
   box-shadow:0 10px 26px -12px rgba(255,255,255,.45), inset 0 1px 0 rgba(255,255,255,.35);
 }
+/* мягкий ореол под иконкой активной вкладки */
+.dock-btn.active::before{
+  content:""; position:absolute; top:3px; left:50%; transform:translateX(-50%);
+  width:42px; height:32px; border-radius:14px; z-index:0;
+  background:radial-gradient(closest-side, rgba(255,255,255,.30), transparent);
+}
+/* светящаяся риска-индикатор под подписью */
+.dock-btn.active::after{
+  content:""; position:absolute; bottom:4px; left:50%; transform:translateX(-50%);
+  width:20px; height:2px; border-radius:2px; z-index:1;
+  background:linear-gradient(90deg, transparent, #fff, transparent);
+  box-shadow:0 0 9px rgba(255,255,255,.9);
+  animation:dockTick .34s cubic-bezier(.2,.9,.3,1);
+}
+@keyframes dockTick{ from{ width:6px; opacity:0; } to{ width:20px; opacity:1; } }
 .dock-btn.active svg{ filter:drop-shadow(0 0 8px rgba(255,255,255,.6)); transform:translateY(-1px); }
 .dock-btn.active span{ text-shadow:0 0 10px rgba(255,255,255,.5); }
 
@@ -167,12 +193,25 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
   transform:translateY(10px); transition:opacity .24s ease, transform .24s ease;
   padding-bottom:8px;
 }
-.view.active{ opacity:1; visibility:visible; transform:none; }
+.view.active{ opacity:1; visibility:visible; transform:none;
+  animation:viewIn .32s cubic-bezier(.2,.9,.3,1); }
+@keyframes viewIn{
+  from{ opacity:0; transform:translateY(14px) scale(.992); }
+  to{ opacity:1; transform:none; }
+}
 .v-head{ margin:2px 0 12px; }
 .v-head.row{ display:flex; align-items:flex-end; justify-content:space-between; gap:10px; }
 .v-head.mt{ margin-top:24px; }
-.v-kicker{ font-size:9.5px; font-weight:900; letter-spacing:.26em; text-transform:uppercase; color:var(--dimmer); }
-.v-head h1{ margin:3px 0 2px; font-size:26px; font-weight:850; letter-spacing:-.01em; color:#fff; }
+.v-kicker{ position:relative; padding-left:16px; font-size:9.5px; font-weight:900; letter-spacing:.26em; text-transform:uppercase; color:var(--dimmer); }
+/* серебристая засечка перед кикером — «вход» в секцию */
+.v-kicker::before{
+  content:""; position:absolute; left:0; top:50%; width:10px; height:1.5px; transform:translateY(-50%);
+  background:linear-gradient(90deg, rgba(255,255,255,.9), rgba(255,255,255,0));
+}
+.v-head h1{ margin:3px 0 2px; font-size:27px; font-weight:850; letter-spacing:-.015em;
+  /* заголовки — мягкий серебристый градиент вместо плоского белого */
+  background:linear-gradient(180deg, #ffffff 25%, #b4b8c1);
+  -webkit-background-clip:text; background-clip:text; color:transparent; }
 .v-head h2{ margin:3px 0 2px; font-size:20px; font-weight:850; color:#fff; }
 .v-head p{ margin:0; font-size:12px; color:var(--dim); font-family:var(--mono); }
 .head-btns{ display:flex; gap:7px; flex-wrap:wrap; justify-content:flex-end; }
@@ -206,9 +245,10 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
 @keyframes haloSpin{ to{ transform:rotate(360deg); } }
 .art{
   position:relative; z-index:1; width:min(66vw, 268px); aspect-ratio:1/1;
-  border-radius:28px; overflow:hidden; background:#0b0b0d;
+  border-radius:30px; overflow:hidden; background:#0b0b0d;
   border:1px solid rgba(255,255,255,.30);
-  box-shadow:0 34px 66px -26px rgba(0,0,0,.95), inset 0 1px 0 rgba(255,255,255,.4);
+  box-shadow:0 34px 66px -26px rgba(0,0,0,.95), 0 0 46px -20px rgba(255,255,255,.35),
+             inset 0 1px 0 rgba(255,255,255,.4);
 }
 .art-frame{ position:absolute; inset:0; z-index:0; opacity:.42; filter:blur(12px) grayscale(1) brightness(1.4); transform:scale(1.25);
   background:linear-gradient(135deg, rgba(255,255,255,.35), rgba(150,154,164,.2)); transition:opacity .4s; }
@@ -241,6 +281,7 @@ svg{ width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; st
 
 .p-meta{ width:100%; text-align:center; margin-top:12px; min-width:0; }
 .meta-title{ font-size:22px; font-weight:850; letter-spacing:-.015em; line-height:1.2; color:#fff;
+  text-shadow:0 2px 22px rgba(0,0,0,.75);
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; }
 .meta-artist{ font-size:13px; color:var(--dim); margin-top:5px;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; }
@@ -363,8 +404,9 @@ input[type=range]::-webkit-slider-thumb{
   border-bottom:1px solid var(--line-soft); text-transform:uppercase;
 }
 .lyrics-head span:last-child{ color:#fff; font-family:var(--mono); }
-.lyrics-main{ padding:16px 16px 6px; font-size:20px; font-weight:800; min-height:58px;
-  line-height:1.45; white-space:pre-wrap; letter-spacing:-.01em; color:#fff; }
+.lyrics-main{ padding:16px 16px 6px; font-size:21px; font-weight:850; min-height:58px;
+  line-height:1.5; white-space:pre-wrap; letter-spacing:-.01em; color:#fff;
+  text-shadow:0 2px 18px rgba(0,0,0,.6); }
 .lyrics-next{ padding:0 16px 15px; font-size:13px; color:var(--dimmer); min-height:16px; }
 
 /* ---------- ТИХИЕ ДЕЙСТВИЯ (не кидаются в глаза) ---------- */
@@ -431,6 +473,11 @@ input[type=range]::-webkit-slider-thumb{
   transition:transform .15s ease;
 }
 .pl-card:active{ transform:scale(.96); }
+/* тонкая световая линия по верхней кромке карточки */
+.pl-card::before{
+  content:""; position:absolute; top:0; left:9%; right:9%; height:1px; z-index:1;
+  background:linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+}
 .pl-ico{
   width:40px; height:40px; border-radius:14px; display:grid; place-items:center; font-size:17px;
   color:#0c0c0d; background:var(--grad); margin-bottom:9px;
@@ -451,6 +498,7 @@ input[type=range]::-webkit-slider-thumb{
    ============================================================ */
 .rows{ display:flex; flex-direction:column; gap:8px; }
 .row{
+  position:relative; overflow:hidden;
   display:flex; align-items:center; gap:11px; padding:8px 12px; border-radius:18px;
   background:linear-gradient(150deg, rgba(255,255,255,.065), rgba(255,255,255,.025));
   border:1px solid rgba(255,255,255,.10);
@@ -463,6 +511,15 @@ input[type=range]::-webkit-slider-thumb{
   background:linear-gradient(150deg, rgba(255,255,255,.14), rgba(255,255,255,.05));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 8px 22px -14px rgba(255,255,255,.5);
 }
+/* живой блик по активной строке — единственная постоянная анимация
+   в списках (одна строка на экран), transform на GPU-слое */
+.row.playing::after{
+  content:""; position:absolute; top:0; bottom:0; left:0; width:55%; pointer-events:none;
+  background:linear-gradient(105deg, transparent, rgba(255,255,255,.09) 45%, rgba(255,255,255,.16) 50%, rgba(255,255,255,.09) 55%, transparent);
+  transform:translateX(-110%);
+  animation:rowSheen 3.4s ease-in-out infinite;
+}
+@keyframes rowSheen{ 0%{ transform:translateX(-110%); } 62%,100%{ transform:translateX(300%); } }
 .r-num{ width:18px; text-align:center; font-size:11px; color:var(--dimmer); font-family:var(--mono); flex:0 0 auto; }
 .r-cover{
   width:44px; height:44px; border-radius:13px; overflow:hidden; flex:0 0 auto;
@@ -519,9 +576,10 @@ input[type=range]::-webkit-slider-thumb{
    МИНИ-ПЛЕЕР (вне Главной)
    ============================================================ */
 .mini{ display:none; margin-top:10px; position:relative; overflow:hidden; border-radius:22px;
-  background:rgba(18,19,22,.78);
-  border:1px solid rgba(255,255,255,.10);
-  box-shadow:0 18px 40px -24px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.10); }
+  background:linear-gradient(160deg, rgba(26,26,29,.92), rgba(11,11,13,.88)) padding-box,
+             linear-gradient(160deg, rgba(255,255,255,.28), rgba(255,255,255,.06)) border-box;
+  border:1px solid transparent;
+  box-shadow:0 18px 40px -24px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.14); }
 .mini.on{ display:flex; align-items:center; gap:10px; padding:10px 12px; animation:riseIn .25s ease both; }
 .mini-prog{ position:absolute; left:0; right:0; top:0; height:2px; background:rgba(255,255,255,.08); }
 .mini-prog i{ display:block; height:100%; width:100%; transform:scaleX(0); transform-origin:left center;
@@ -633,8 +691,14 @@ input[type=range]::-webkit-slider-thumb{
 .theme-dot.active{ border-color:rgba(255,255,255,.55); color:#fff;
   box-shadow:0 0 0 3px rgba(255,255,255,.10), var(--hi); }
 
-.sec-label{ font-size:9.5px; font-weight:900; letter-spacing:.22em; color:var(--dimmer);
+.sec-label{ position:relative; padding-left:18px; font-size:9.5px; font-weight:900; letter-spacing:.22em; color:var(--dimmer);
   margin:20px 4px 8px; text-transform:uppercase; }
+/* повёрнутый серебристый ромб — акцент у каждого заголовка секции */
+.sec-label::before{
+  content:""; position:absolute; left:2px; top:50%; width:9px; height:9px; border-radius:2.5px;
+  transform:translateY(-50%) rotate(45deg);
+  background:var(--grad); box-shadow:0 0 11px -3px rgba(255,255,255,.8);
+}
 .sec-label.row-between{ display:flex; align-items:center; justify-content:space-between; }
 .link-btn{ font-size:10px; font-weight:900; letter-spacing:.1em; color:var(--a2); }
 
@@ -642,7 +706,8 @@ input[type=range]::-webkit-slider-thumb{
 .about-logo{
   width:56px; height:56px; margin:0 auto 11px; border-radius:18px; display:grid; place-items:center;
   color:#0c0c0d; background:var(--grad);
-  box-shadow:0 14px 34px -14px rgba(255,255,255,.5), inset 0 1px 0 rgba(255,255,255,.95);
+  box-shadow:0 14px 34px -14px rgba(255,255,255,.5), inset 0 1px 0 rgba(255,255,255,.95),
+             0 0 0 7px rgba(255,255,255,.045), 0 0 0 8px rgba(255,255,255,.08);
 }
 .about-logo svg{ width:26px; height:26px; stroke-width:2.1; }
 .about-name{ font-size:16px; font-weight:900; letter-spacing:.04em; color:#fff; }
@@ -789,5 +854,6 @@ body.playing .art{ animation:artFloat 5.5s ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce){
   .bg-aurora i, .bg-glow, .art-sheen, .art-halo, .play.is-playing{ animation:none; }
   .row, .dock-btn.active svg, body.playing .art, .empty.loading{ animation:none; }
+  .row.playing::after, .view.active, .dock-btn.active::after{ animation:none; }
   *{ transition-duration:.01s; }
 }

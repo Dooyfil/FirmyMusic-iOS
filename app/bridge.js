@@ -86,6 +86,26 @@
   }
   async function netFetchText(url, opts={}){
     const timeoutMs = Number(opts.timeout)||15000;
+    // 1) НАТИВНЫЙ МОСТ — работает без CORS.
+    //    Приложение отдаёт страницу через loadHTMLString(baseURL: file://),
+    //    поэтому origin = «null» и прямой fetch на lrclib.net браузер
+    //    отклоняет (CORS). Из-за этого текст песен И НЕ НАХОДИЛСЯ: оба
+    //    запроса к LRCLIB молча падали в пустой catch. Мост делает тот же
+    //    запрос из Swift (URLSession) — CORS ему не нужен.
+    const native = window.FirmyMobileNative;
+    if(native && typeof native.fetchJson === 'function'){
+      let res = null;
+      try{
+        res = await withTimeout(native.fetchJson(url, {timeout: timeoutMs}), timeoutMs + 4000, 'Таймаут запроса');
+      }catch{ res = null; }
+      // Ответ получен (даже HTTP 404 — это тоже ответ: «трека нет») —
+      // возвращаем его как есть и НЕ уходим в fetch.
+      if(res && (res.ok || Number(res.status) > 0 || res.text)){
+        return { ok: !!res.ok, status: Number(res.status)||0, text: res.text||'', error: res.error||'' };
+      }
+      if(res && res.error && !res.text) return { ok:false, status:0, text:'', error:res.error };
+    }
+    // 2) Запасной путь: обычный fetch (браузер / если мост недоступен).
     const ctrl = (typeof AbortController!=='undefined') ? new AbortController() : null;
     const t = ctrl ? setTimeout(()=>ctrl.abort(), timeoutMs) : null;
     try{
@@ -96,6 +116,8 @@
       const r = await fetch(url, init);
       const text = await r.text();
       return { ok:r.ok, status:r.status, text };
+    } catch(e){
+      return { ok:false, status:0, text:'', error:String((e&&e.message)||e) };
     } finally { if(t) clearTimeout(t); }
   }
   async function vkFetchJson(url){
@@ -672,6 +694,7 @@
       if((synced&&synced.length)||plain.length) return { ok:true, found:true, syncedLines:synced, plainLines:plain, source:src };
       return null;
     };
+    const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
     // 1) LRCLIB — точное совпадение (artist + track + album)
     try{
       const q=new URLSearchParams({ track_name:title, artist_name:artist });
@@ -682,21 +705,33 @@
         const hit=toResult(x,'lrclib'); if(hit) return hit;
       }
     }catch{}
-    // 2) LRCLIB — поиск: берём лучшее совпадение по.artist/title
+    // 2) LRCLIB — артист + название
     try{
       const r=await netFetchText(`https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`, {timeout:9000});
       if(r.ok){
         const list=JSON.parse(r.text);
         const arr=(Array.isArray(list)?list:[]).filter(x=>x&&(x.syncedLyrics||x.plainLyrics));
-        const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
         const exact=arr.find(x=>norm(x.artist)===norm(artist)&&norm(x.trackName||x.name||title)===norm(title))||arr[0];
         const hit=toResult(exact,'lrclib'); if(hit) return hit;
       }
     }catch{}
-    // 3) VK — plain-текст по lyrics_id (треки VK хранят его в audio.get)
+    // 3) LRCLIB — только по названию: у многих треков VK артист записан
+    //    иначе («feat.», заглавные, транслит), и совпадение по паре не бьётся
+    try{
+      if(title){
+        const r=await netFetchText(`https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}`, {timeout:9000});
+        if(r.ok){
+          const list=JSON.parse(r.text);
+          const arr=(Array.isArray(list)?list:[]).filter(x=>x&&(x.syncedLyrics||x.plainLyrics));
+          const exact=arr.find(x=>norm(x.trackName||x.name||'')===norm(title))||arr[0];
+          const hit=toResult(exact,'lrclib'); if(hit) return hit;
+        }
+      }
+    }catch{}
+    // 4) VK — текст по lyrics_id (треки VK отдают его в audio.get)
     try{
       const lid=Number((media&& (media.lyricsId||media.lyrics_id))||0);
-      if(lid && settings.vkAccessToken && settings.vkAuthMethod==='password'){
+      if(lid && settings.vkAccessToken){
         const res=await vkRequest('audio.getLyrics',{ lyrics_id:lid });
         const txt=String((res&&res.lyrics)||'').trim();
         if(txt) return { ok:true, found:true, syncedLines:[], plainLines:txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean), source:'vk' };
