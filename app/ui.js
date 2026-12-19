@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 6.0 — ТЕКСТ ПЕСЕН + ФОН + ДИЗАЙН.
+/* FirmyMusic 6.1 — ПЕРЕМОТКА + ДИЗАЙН + ОПТИМИЗАЦИЯ.
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -505,7 +505,11 @@
     const plabel = $('pLiveLabel');
     if(plabel) setTxt(plabel, playing ? 'СЕЙЧАС ИГРАЕТ' : (stopped ? 'НИЧЕГО НЕ ИГРАЕТ' : 'ПАУЗА'));
     const pdot = $('pLiveDot');
-    if(pdot) pdot.style.opacity = playing ? '1' : '.3';
+    // запись в стиль грепает перерисовку — только при реальном изменении
+    if(pdot){
+      const pdv = playing ? '1' : '.3';
+      if(pdot.style.opacity !== pdv) pdot.style.opacity = pdv;
+    }
     const pbp = $('pbPlay');
     if(pbp) setTxt(pbp, playing ? 'ПАУЗА' : 'ИГРАТЬ');
     setTxt($('tagSrc'), srcTag(t));
@@ -518,10 +522,19 @@
     const volPct = Math.round((st.volume ?? 0.85)*100);
     const vol=$("vol");
     // флаг перетаскивания — У КАЖДОГО слайдера свой: раньше общий
-    // __volDragging залипал и второй слайдер переставал обновляться
-    if(vol && !vol._dragging){ vol.value = volPct; vol.style.setProperty("--seek-pct", volPct+"%"); }
+    // __volDragging залипал и второй слайдер переставал обновляться.
+    // Значения/стили пишем ТОЛЬКО при изменении — раньше 4 раза в секунду.
+    if(vol && !vol._dragging){
+      if(Number(vol.value)!==volPct) vol.value = volPct;
+      const vp = volPct+'%';
+      if(vol.style.getPropertyValue('--seek-pct')!==vp) vol.style.setProperty('--seek-pct', vp);
+    }
     const vol2=$("volSet");
-    if(vol2 && !vol2._dragging){ vol2.value = volPct; vol2.style.setProperty("--seek-pct", volPct+"%"); }
+    if(vol2 && !vol2._dragging){
+      if(Number(vol2.value)!==volPct) vol2.value = volPct;
+      const vp2 = volPct+'%';
+      if(vol2.style.getPropertyValue('--seek-pct')!==vp2) vol2.style.setProperty('--seek-pct', vp2);
+    }
     const volVal=$("volSetVal");
     if(volVal) setTxt(volVal, volPct + "%");
     // НЕ вызываем applyVolume здесь — громкость уже применена плеером.
@@ -531,10 +544,16 @@
     setTxt($('timeCur'), fmtMs(posMs));
     setTxt($('timeDur'), fmtMs(durMs));
     const seek = $('seek');
+    // длительность кэшируем для пузыря перемотки: иначе seekApplyX звал
+    // бы getState() на КАЖДОМ move (до 60 раз/с) — это сборка снапшота
+    if(seek) seek._durMs = durMs;
     if(seek && !seek._dragging){
       const sv = durMs>0 ? Math.round((posMs/durMs)*1000) : 0;
       if(Number(seek.value)!==sv) seek.value = sv;
-      seek.style.setProperty('--seek-pct', (durMs>0 ? (posMs/durMs)*100 : 0) + '%');
+      // --seek-pct = градиент заливки: пишем только при заметном сдвиге
+      // (4 раза в секунду пустая запись в стиль = лишний style recalc)
+      const spct = (durMs>0 ? (posMs/durMs)*100 : 0).toFixed(1)+'%';
+      if(seek.style.getPropertyValue('--seek-pct') !== spct) seek.style.setProperty('--seek-pct', spct);
       seek._lastRender = Date.now(); // 500мс-интервал не должен дублировать запись
     }
 
@@ -585,12 +604,15 @@
       setTxt($('lyricsNext'), '');
       return;
     }
-    setTxt($('lyricsStatus'),
+    const stEl = $('lyricsStatus');
+    setTxt(stEl,
       l.transcribing ? 'слушаю…'
       : l.loading ? 'ищу…'
       : (l.found && lines.length) ? 'синхронно'
       : (l.found && plain.length) ? 'текст'
       : 'нет текста');
+    // пока идёт поиск/прослушивание — статус мягко мигает (CSS .busy)
+    if(stEl) stEl.classList.toggle('busy', !!(l.transcribing || l.loading));
 
     let idx = -1;
     if(lines.length && M.currentLyricIndex) idx = M.currentLyricIndex();
@@ -682,11 +704,112 @@
   wireVolume('vol');
   wireVolume('volSet');
 
+  // ---- ПРОМОТКА ТРЕКА ----
+  // В WKWebView нативный range ненадёжен: касание внутри прокручиваемого
+  // экрана часто превращается в скролл (pointercancel), палец уходит с
+  // элемента и pointerup не приходит — флаг _dragging залипает, и полоса
+  // перестаёт двигаться воообще. Плюс прошлый баг: в seekPercent отдавали
+  // ratio (0..1) вместо процентов (0..100) — перемотка прыгала в НАЧАЛО
+  // трека. Теперь позицию считаем сами от координаты касания.
   const seek = $('seek');
-  seek.addEventListener('pointerdown', ()=>{ seek._dragging=true; });
-  seek.addEventListener('pointerup', ()=>{ seek._dragging=false; M.seekPercent(Number(seek.value)/1000); });
-  seek.addEventListener('pointercancel', ()=>{ seek._dragging=false; });
-  seek.addEventListener('change', ()=>{ seek._dragging=false; M.seekPercent(Number(seek.value)/1000); });
+  const seekBubble = $('seekBubble');
+  function seekResetUI(){
+    seek._dragging = false;
+    seek.classList.remove('scrubbing');
+    if(seekBubble) seekBubble.hidden = true;
+  }
+  function seekApplyX(x){
+    const r = seek.getBoundingClientRect();
+    const ratio = r.width > 0 ? clamp((x - r.left) / r.width, 0, 1) : 0;
+    const v = Math.round(ratio * 1000);
+    if(Number(seek.value) !== v) seek.value = v;
+    seek.style.setProperty('--seek-pct', (ratio * 100).toFixed(1) + '%');
+    if(seekBubble){
+      seekBubble.hidden = false;
+      const txt = fmtMs(ratio * (seek._durMs || 0));
+      if(seekBubble.textContent !== txt) seekBubble.textContent = txt; // текст не переписываем без нужды
+      seekBubble.style.left = (ratio * 100).toFixed(2) + '%';
+      seek.classList.add('scrubbing');
+    }
+    return ratio;
+  }
+  function seekCommit(ratio){
+    if(!seek._dragging && ratio == null) return;
+    seek._touched = false; // жест уже закоммичен — второй путь (touchend) не должен повторять
+    seekResetUI();
+    const r = (ratio != null) ? ratio : clamp(Number(seek.value) / 1000, 0, 1);
+    M.seekRatio(r); // seekRatio ждёт 0..1 — НЕ seekPercent (там 0..100)
+  }
+  seek._dragging = false;
+  seek.addEventListener('pointerdown', e=>{
+    seek._dragging = true;
+    try{ seek.setPointerCapture(e.pointerId); }catch{}
+    seekApplyX(e.clientX);
+    e.preventDefault(); // свой скраб целиком: нативный range не мешает
+  });
+  seek.addEventListener('pointermove', e=>{ if(seek._dragging) seekApplyX(e.clientX); });
+  seek.addEventListener('pointerup', e=>{ if(seek._dragging) seekCommit(seekApplyX(e.clientX)); });
+  seek.addEventListener('pointercancel', seekResetUI);
+  // touch-путь: iOS шлёт и pointer, и touch. preventDefault на touchstart
+  // гасит НАТИВНОЕ поведение range'а (его default-action перетирает наше
+  // значение), а touch-action:none в CSS гасит превращение жеста в скролл.
+  // _touched живёт отдельно от _dragging: чужой pointercancel не должен
+  // убивать перетаскивание — touchmove просто поднимает флаг обратно.
+  seek.addEventListener('touchstart', e=>{
+    e.preventDefault();
+    seek._touched = true;
+    seek._dragging = true;
+    const t = e.touches[0]; if(t) seekApplyX(t.clientX);
+  }, {passive:false});
+  seek.addEventListener('touchmove', e=>{
+    if(!seek._touched) return;
+    seek._dragging = true;
+    e.preventDefault();
+    const t = e.touches[0]; if(t) seekApplyX(t.clientX);
+  }, {passive:false});
+  seek.addEventListener('touchend', ()=>{
+    if(!seek._touched) return;
+    seek._touched = false;
+    // коммит по значению: флаг мог сбросить pointercancel
+    seekCommit(clamp(Number(seek.value)/1000, 0, 1));
+  });
+  seek.addEventListener('touchcancel', ()=>{ seek._touched = false; seekResetUI(); });
+  // Страховки от залипшего флага: up может уйти на window, а приложение
+  // могут свернуть прямо во время касания — pointerup не придёт вовсе.
+  window.addEventListener('pointerup', ()=>{ if(seek._dragging) seekCommit(); }, {passive:true});
+  window.addEventListener('touchend', ()=>{
+    if(!seek._touched && !seek._dragging) return;
+    seek._touched = false;
+    seekCommit(clamp(Number(seek.value)/1000, 0, 1));
+  }, {passive:true});
+  // Сворачивание приложения во время касания: события не приходят вовсе —
+  // иначе флаг остаётся true и полоса замирает до перезапуска плеера.
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState !== 'visible' && (seek._dragging || seek._touched)){
+      seek._touched = false;
+      seekResetUI();
+    }
+  });
+  // Клавиатура/VoiceOver: input/change без pointer-событий.
+  // При активном скрабе (флаг уже true) нативный input игнорируем —
+  // иначе он без таймаута «заморозил» бы перетаскивание на середине.
+  seek.addEventListener('input', ()=>{
+    if(seek._dragging) return;
+    seek._dragging = true;
+    fillRange(seek);
+    if(seekBubble){
+      seekBubble.hidden = false;
+      const txt = fmtMs((Number(seek.value) / 1000) * (seek._durMs || 0));
+      if(seekBubble.textContent !== txt) seekBubble.textContent = txt;
+      seekBubble.style.left = (Number(seek.value) / 10) + '%';
+      seek.classList.add('scrubbing');
+    }
+    clearTimeout(seek._inputT);
+    // тишина после input = отпустили; если в это время уже идёт touch-скраб —
+    // не коммитим на середине жеста (его закоммитит touchend)
+    seek._inputT = setTimeout(()=>{ if(!seek._touched) seekCommit(); }, 700);
+  });
+  seek.addEventListener('change', ()=>{ fillRange(seek); seekCommit(); });
 
   $('btnWave').addEventListener('click', async ()=>{
     try{
@@ -1218,8 +1341,12 @@
     setTxt($('timeDur'), fmtMs(durMs));
     const mpb=$('miniProg');
     // transform вместо width: анимация ширины заставляла layout на каждом
-    // кадре, scaleX считает только композитор GPU
-    if(mpb) mpb.style.transform = 'scaleX(' + (durMs>0 ? Math.min(1, posMs/durMs) : 0) + ')';
+    // кадре, scaleX считает только композитор GPU. Пишем только при сдвиге —
+    // на паузе интервал вообще молчит (transform не меняется).
+    if(mpb){
+      const tf = 'scaleX(' + (durMs>0 ? Math.min(1, posMs/durMs) : 0).toFixed(3) + ')';
+      if(mpb.style.transform !== tf) mpb.style.transform = tf;
+    }
   }, 500);
 
   /* ================= ДИАГНОСТИКА (Настройки) =================
@@ -1323,7 +1450,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '6.0';
+      const v = document.documentElement.getAttribute('data-version') || '6.1';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1335,7 +1462,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '29') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '30') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');

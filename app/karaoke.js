@@ -50,6 +50,12 @@
     }
     const activeWord = activeIdx>=0 ? box.chars[activeIdx].wi : -1;
 
+    // Ранний выход: классы символов меняются ТОЛЬКО вместе с активным
+    // символом/словом. Рендер зовётся 4 раза в секунду всю песню —
+    // без этой проверки мы читали и писали className у каждого символа
+    // на каждом тике, даже когда ничего не изменилось.
+    if(box.lastIdx === activeIdx && box.lastWord === activeWord && box.refs.length) return;
+
     for (let i = 0; i < box.refs.length; i++) {
       const c = box.chars[i];
       let cls = 'k-next';
@@ -61,6 +67,8 @@
       const full = 'k-char ' + cls;
       if (box.refs[i].className !== full) box.refs[i].className = full;
     }
+    box.lastIdx = activeIdx;
+    box.lastWord = activeWord;
   }
   global.FirmyKaraoke = { render: render };
 })(typeof window !== 'undefined' ? window : globalThis);
