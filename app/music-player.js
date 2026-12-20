@@ -34,15 +34,17 @@
   /* Обычный текст → тайминг по длительности трека, чтобы karaoke шёл строка в строку */
   function synthesizePlain(lines,durationMs){const texts=(Array.isArray(lines)?lines:[]).map(x=>String(x||'').trim()).filter(Boolean);const n=texts.length;if(!n)return [];const dur=Math.max(5000,Number(durationMs)||0);const start=dur*0.04;const usable=Math.max(1000,dur*0.88-start);const weights=texts.map(t=>Math.max(8,t.length));const total=weights.reduce((a,b)=>a+b,0);let cursor=start;return texts.map((text,i)=>{const timeMs=Math.round(cursor);cursor+=usable*(weights[i]/total);return {timeMs,text};});}
 
-  /* ДВА аудио-элемента (фикс фона 6.40):
+  /* ДВА аудио-элемента (фикс фона 6.40, расширен в 8.0):
      - fgEl «графовый» — звук идёт через WebAudio (EQ, громкость, спектр).
-       НО WebKit при уходе страницы в фон ПРЕКРАЩАЕТ обработку WebAudio-графа:
-       элемент продолжает крутить время, а звук не идёт — это и был наш баг
-       (паузы нет, время идёт, звука нет). Из фона граф НЕ починить.
-     - bgEl «сырой» — обычный <audio> БЕЗ WebAudio: её звук в фоне идёт всегда
-       (стандартный путь WKWebView + UIBackgroundModes=audio).
-     Переменная audio всегда указывает на АКТИВНЫЙ элемент: уход в фон →
-     переключение на bgEl, возврат → обратно на fgEl (с позицией и треком). */
+       WebKit при уходе страницы в фон обычно ПРЕКРАЩАЕТ обработку графа —
+       тогда элемент крутит время, а звук не идёт. НО если AudioContext
+       остаётся живым, граф работает и в фоне — и эквалайзер действует.
+     - bgEl «сырой» — обычный <audio> БЕЗ WebAudio: звук в фоне идёт всегда
+       (стандартный путь WKWebView + UIBackgroundModes=audio), но без EQ.
+     Стратегия 8.0: в фоне СНАЧАЛА пробуем остаться на графе (EQ включён);
+     как только граф мёртв (контекст suspended / анализатор замёрз) —
+     уходим на сырой элемент. Переменная audio всегда указывает на
+     АКТИВНЫЙ элемент; возврат в приложение всегда на fgEl (с позицией). */
   const fgEl=new Audio();fgEl.preload='metadata';fgEl.crossOrigin='anonymous';
   const bgEl=new Audio();bgEl.preload='metadata';
   let audio=fgEl;
@@ -106,6 +108,69 @@
      самолечимся (см. swapToBg) и возвращаем <audio> после системной паузы. */
   let bgWatch=null; let bgTickN=0; let bgPlayFails=0;
   function pageHidden(){ return typeof document!=='undefined' && document.visibilityState==='hidden'; }
+  /* ===== ФОН С ЭКВАЛАЙЗЕРОМ (8.0) =====
+     Раньше в фоне мы ВСЕГДА уходили на «сырой» элемент — звук был, но EQ /
+     лимiter / громкость отключались. Теперь сначала пробуем ОСТАТЬСЯ на
+     графовом элементе: если WebKit не перевесил AudioContext, граф продолжает
+     обрабатывать звук и в фоне (эквалайзер действует). Если граф мёртв
+     (контекст suspended либо анализатор молчит/замёрз) — уходим на сырой
+     элемент, как раньше: звук есть всегда, EQ только впереди. */
+  let bgProbeTimer=null; let lastBgAnalyser=null;
+  function graphOkInBg(){ return Boolean(ctx&&audioConnected&&ctx.state==='running'); }
+  function readAnalyser(){
+    if(!analyser) return null;
+    try{
+      const n=analyser.fftSize||1024;
+      const arr=new Float32Array(n);
+      if(typeof analyser.getFloatTimeDomainData==='function') analyser.getFloatTimeDomainData(arr);
+      else if(typeof analyser.getByteTimeDomainData==='function'){
+        const b=new Uint8Array(n); analyser.getByteTimeDomainData(b);
+        for(let i=0;i<n;i++) arr[i]=(b[i]-128)/128;
+      } else return null;
+      return arr;
+    }catch{ return null; }
+  }
+  function sameSignal(a,b){
+    if(!a||!b||a.length!==b.length) return false;
+    for(let i=0;i<a.length;i++){ if(a[i]!==b[i]) return false; }
+    return true;
+  }
+  function peakOf(a){ let p=0; for(let i=0;i<a.length;i++){ const v=a[i]<0?-a[i]:a[i]; if(v>p) p=v; } return p; }
+  /* Гарантия звука: в фоне уводим на сырой элемент ТОЛЬКО если граф мёртв. */
+  function ensureRawIfGraphDead(){
+    if(bgActive||swapping||userPause||!currentTrack||!pageHidden()) return;
+    if(graphOkInBg()) return;           // граф жив → EQ продолжает работать в фоне
+    bgLog('hidden & graph not playable -> swapToBg');
+    swapToBg();
+  }
+  function cancelGraphProbe(){ if(bgProbeTimer){ try{clearTimeout(bgProbeTimer);}catch{} bgProbeTimer=null; } }
+  function scheduleGraphProbe(){
+    if(bgProbeTimer||bgActive||userPause||!currentTrack||!pageHidden()) return;
+    bgProbeTimer=setTimeout(()=>{ bgProbeTimer=null; probeGraph(); },350);
+  }
+  /* Короткий пробник: контекст формально запущен, но WebKit мог заморозить
+     обработку, не меняя state. Читаем анализатор дважды с паузой: если сигнал
+     не обновился (или его нет) — граф мёртв, уходим на сырой элемент. */
+  function probeGraph(){
+    if(bgActive||userPause||!currentTrack||!pageHidden()) return;
+    if(!graphOkInBg()){ bgLog('probe: context not running -> swapToBg'); swapToBg(); return; }
+    const a=readAnalyser();
+    if(!a){ bgLog('probe: analyser unavailable -> swapToBg'); swapToBg(); return; }
+    bgProbeTimer=setTimeout(()=>{
+      bgProbeTimer=null;
+      if(bgActive||userPause||!currentTrack||!pageHidden()) return;
+      const b=readAnalyser();
+      const frozen=sameSignal(a,b);
+      const silent=b?peakOf(b)<0.0002:true;
+      if(!graphOkInBg()||frozen||silent){
+        bgLog('probe: graph dead in bg (frozen='+frozen+' silent='+silent+') -> swapToBg (EQ off, sound on)');
+        swapToBg();
+      } else {
+        bgLog('probe: graph ALIVE in bg -> EQ stays active');
+        lastBgAnalyser=b;
+      }
+    },90);
+  }
   function bgTick(){
     if(!currentTrack || audio.ended){ stopBgWatch(); return; }
     resumeContext();
@@ -117,12 +182,23 @@
         if(n && typeof n.audioSession==='function') n.audioSession();
       }catch{ /* noop */ }
     }
-    // САМОЛЕЧЕНИЕ: страница скрыта, а звук всё ещё «на графе» (WebAudio
-    // в фоне молчит) — уводим на сырой элемент.
+    // САМОЛЕЧЕНИЕ: страница скрыта, а звук всё ещё «на графе».
+    // Если граф МЁРТВ (контекст suspended / анализатор замёрз) — уводим на
+    // сырой элемент (звук есть, EQ нет). Если граф ЖИВ — остаёмся на нём:
+    // эквалайзер продолжает действовать в фоне.
     if(!bgActive && pageHidden() && !userPause){
-      bgLog('watch: hidden but still on fg element -> swapToBg');
-      swapToBg();
-      return;
+      if(!graphOkInBg()){
+        bgLog('watch: hidden & graph not playable -> swapToBg');
+        swapToBg();
+        return;
+      }
+      const cur=readAnalyser();
+      if(cur && lastBgAnalyser && sameSignal(lastBgAnalyser,cur)){
+        bgLog('watch: analyser frozen in background -> swapToBg');
+        swapToBg();
+        return;
+      }
+      lastBgAnalyser=cur;
     }
     if(audio.paused && !userPause){
       if(bgActive) bgLog('watch: raw element paused -> retry play (fails='+bgPlayFails+')');
@@ -349,7 +425,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       await playTrack(list[prev],list);
     } finally { skipping=false; }
   }
-  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){userPause=false;/* хотим играть: даже если play() сейчас отклонят — сторож повторит */try{await ensureContext();await audio.play();}catch(err){bgLog('toggle: play failed: '+((err&&err.message)||err));if(pageHidden()&&!bgActive)swapToBg();}}else{userPause=true;audio.pause();}emit();}
+  async function toggle(){if(!currentTrack){if(queue().length)return playAt(0);await window.firmy.mediaCommand('toggle');return;}if(audio.paused){userPause=false;/* хотим играть: даже если play() сейчас отклонят — сторож повторит */try{await ensureContext();await audio.play();}catch(err){bgLog('toggle: play failed: '+((err&&err.message)||err));if(pageHidden()&&!bgActive)ensureRawIfGraphDead();}}else{userPause=true;audio.pause();}emit();}
   async function pause(){userPause=true;audio.pause();emit();}
   async function stop(){userPause=true;audio.pause();audio.currentTime=0;positionMs=0;emit();}
   function seek(ms){
@@ -497,10 +573,11 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   }
   function onPlay(e){
     if(e.target!==audio||swapping) return;
-    userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();if(!bgActive) startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();
-    // ГАРАНТИЯ ФОНА: любой успешный старт на скрытой странице обязан
-    // уехать на сырой элемент — графовый в фоне играет молча (см. swapToBg).
-    if(pageHidden() && !bgActive) swapToBg();
+    userPause=false;bgResumeTries=0;resumeContext();notifyNativeAudio(true);emit();if(!bgActive && !pageHidden()) startSpectrum();window.__fmResumeOnShow=false;updateBgWatch();
+    // ГАРАНТИЯ ФОНА: старт на скрытой странице уводим на сырой элемент,
+    // ЕСЛИ граф мёртв. Если AudioContext жив — остаёмся на графовом,
+    // чтобы эквалайзер действовал и в фоне (см. ensureRawIfGraphDead).
+    if(pageHidden() && !bgActive) ensureRawIfGraphDead();
   }
   function onPause(e){
     if(e.target!==audio||swapping) return;
@@ -514,13 +591,13 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
       emit(); return;
     }
     // СИСТЕМНАЯ пауза: экран погас / звонок. Нативу «false» НЕ отдаём
-    // (иначе снимется удержание фонового времени) и уводим трек на СЫРОЙ
-    // элемент — через WebAudio-граф в фоне всё равно молчит (см. swapToBg).
+    // (иначе снимется удержание фонового времени); если граф мёртв —
+    // уводим на сырой элемент, если жив — остаёмся и пробуем возобновить.
     window.__fmResumeOnShow=true;
     bgResumeTries=0;
     resumeContext();
     bgLog('system pause on active element (hidden='+pageHidden()+')');
-    if(pageHidden()) swapToBg();
+    if(pageHidden()) ensureRawIfGraphDead();
     updateBgWatch();
     resumeInBackground();
     emit();
@@ -532,8 +609,8 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function resumeInBackground(){
     if(!window.__fmResumeOnShow || !currentTrack) return;
     // Самолечение: страница скрыта, а мы всё ещё на графовом элементе —
-    // играть на нём в фоне бессмысленно (молчит), уводим на сырой.
-    if(!bgActive && pageHidden() && !userPause){ swapToBg(); }
+    // если граф мёртв, играть на нём бессмысленно (молчит), уводим на сырой.
+    ensureRawIfGraphDead();
     if(!audio.paused) return;            // уже пошло — выходим
     if(audio.ended) return;              // конец трека разрулит next()
     if(bgResumeTries>=8) return;
@@ -572,11 +649,14 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   }
   wireAudio(fgEl);wireAudio(bgEl);
   /* ================= УХОД/ВОЗВРАТ В ФОН =================
-     swapToBg: активным становится СЫРОЙ элемент (без WebAudio) — только так
-     звук в фоне гарантированно идёт (WebKit не обрабатывает граф, когда
-     страница скрыта). Позиция/трек/скорость переносятся; старый элемент
-     ставится на паузу ПОСЛЕ присвоения audio=bgEl, чтобы его pause-событие
-     (e.target!==audio) не сбило фоновое удержание. */
+     swapToBg: активным становится СЫРОЙ элемент (без WebAudio) — это
+     РЕЗЕРВНЫЙ путь на случай мёртвого графа: звук в фоне гарантированно
+     идёт всегда, но без EQ. В 8.0 вызывается ТОЛЬКО когда граф не годится
+     (ensureRawIfGraphDead): пока AudioContext жив, остаёмся на графовом
+     элементе и эквалайзер работает в фоне. Позиция/трек/скорость
+     переносятся; старый элемент ставится на паузу ПОСЛЕ присвоения
+     audio=bgEl, чтобы его pause-событие (e.target!==audio) не сбило
+     фоновое удержание. */
   function swapToBg(){
     if(bgActive||swapping||!currentTrack||userPause) return;
     const src=currentSource||audio.currentSrc||audio.src;
@@ -590,6 +670,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     bgLog('swapToBg: pos='+pos.toFixed(1)+' src='+String(src).slice(0,64));
     swapping=true;
     audio=bgEl; bgActive=true; bgPlayFails=0;
+    cancelGraphProbe(); lastBgAnalyser=null;
     try{ old.pause(); }catch{}
     try{
       bgEl.pause();
@@ -634,6 +715,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     bgLog('swapToFg: pos='+pos.toFixed(1)+' wasPlaying='+wasPlaying);
     swapping=true;
     audio=fgEl; bgActive=false;
+    cancelGraphProbe(); lastBgAnalyser=null;
     try{ old.pause(); }catch{}
     try{ old.removeAttribute('src'); old.load(); }catch{}
     swapping=false;
@@ -673,13 +755,20 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     // Нативу сразу говорим «играет»: playback-сессия должна быть активна
     // ДО того, как страница попробует play() в фоне.
     if(currentTrack && !userPause && !audio.ended) notifyNativeAudio(true);
-    swapToBg();          // главный фикс: в фоне играет сырой элемент
-    resumeContext();     // граф поднимаем заранее — для быстрого возврата
+    resumeContext();     // граф поднимаем заранее — и для фона, и для возврата
     stopSpectrum();
+    // Если граф мёртв — на сырой элемент (как раньше в 7.0). Если жив —
+    // остаёмся на графовом: эквалайзер/лимiter/громкость действуют в фоне.
+    ensureRawIfGraphDead();
+    // Добиваемся уверенности: короткий пробник следит, чтобы WebKit не
+    // заморозил обработку уже после ухода в фон.
+    if(!bgActive && pageHidden() && !userPause && currentTrack) scheduleGraphProbe();
     updateBgWatch();
   }
   function onAppShown(){
     bgLog('app shown: bg='+bgActive+' paused='+audio.paused);
+    cancelGraphProbe();
+    lastBgAnalyser=null;
     swapToFg();          // возвращаем EQ/громкость/спектр
     resumeContext();
     if(window.__fmResumeOnShow && currentTrack && audio.paused){

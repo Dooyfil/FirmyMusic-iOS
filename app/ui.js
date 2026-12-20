@@ -1,5 +1,7 @@
 'use strict';
-/* FirmyMusic 7.0 — РЕДИЗАЙН (OBSIDIAN) + фикс фонового звука (два аудио-элемента).
+/* FirmyMusic 8.0 — РЕДИЗАЙН (OBSIDIAN) + эквалайзер в фоне (граф держится
+   живым, пока WebKit его не заморозит; иначе сырой элемент без EQ).
+   Фикс фонового звука: два аудио-элемента (графовый/сырой).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
    песни живут прямо на Главной (без полноэкранного оверлея).
    Движок отдаёт state: currentTrack / positionMs / durationMs /
@@ -1764,7 +1766,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '7.0';
+      const v = document.documentElement.getAttribute('data-version') || '8.0';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1776,7 +1778,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '34') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '35') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
