@@ -16,8 +16,10 @@ if (css.includes('</style')) { console.error('FATAL: CSS contains </style'); pro
 
 let html = read('index.html');
 
-const cssTag = '<link rel="stylesheet" href="./karaoke.css">\n  <link rel="stylesheet" href="./style.css">';
-if (!html.includes(cssTag)) { console.error('FATAL: stylesheet links not found in index.html'); process.exit(1); }
+const cssTagLF = '<link rel="stylesheet" href="./karaoke.css">\n  <link rel="stylesheet" href="./style.css">';
+const cssTagCRLF = cssTagLF.replace(/\n/g, '\r\n');
+const cssTag = html.includes(cssTagLF) ? cssTagLF : (html.includes(cssTagCRLF) ? cssTagCRLF : null);
+if (!cssTag) { console.error('FATAL: stylesheet links not found in index.html'); process.exit(1); }
 html = html.replace(cssTag, '<style>\n' + css + '\n</style>');
 
 const scripts = ['bridge.js', 'karaoke.js', 'music-player.js', 'ui.js'];

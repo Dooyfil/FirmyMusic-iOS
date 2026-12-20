@@ -27,7 +27,7 @@
     'treble-reducer':EQ_FREQUENCIES.map(f=>f>8000?-5:f>4000?-3:0)
   };
   function cloneBands(){return EQ_FREQUENCIES.map((frequency,index)=>({frequency,gain:0,q:1.41,type:'peaking',enabled:true,id:index}));}
-  function defaultEQ(){return {enabled:true,preamp:0,balance:0,bands:cloneBands(),preset:'flat',compressor:false,compressorThreshold:-18,compressorRatio:3,compressorAttack:.003,compressorRelease:.25,limiter:true,speed:1,volume:.85,preservesPitch:true,shuffle:false,repeat:'off',crossfade:0,fullness:.35};}
+  function defaultEQ(){return {enabled:true,preamp:0,balance:0,bands:cloneBands(),preset:'flat',compressor:false,compressorThreshold:-18,compressorRatio:3,compressorAttack:.003,compressorRelease:.25,limiter:true,speed:1,volume:1,preservesPitch:true,shuffle:false,repeat:'off',crossfade:0,fullness:.35};}
   function clamp(n,min,max){const v=Number(n);return Number.isFinite(v)?Math.min(max,Math.max(min,v)):min;}
   function fmtTime(ms){const t=Math.max(0,Math.round((Number(ms)||0)/1000));const h=Math.floor(t/3600);const m=Math.floor((t%3600)/60);const s=t%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`;}
   function parseLrc(input){const lines=[];if(!input)return lines;for(const raw of String(input).split(/\r?\n/)){let rest=raw;const tags=[];let match;const regex=/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;while((match=regex.exec(raw))){const ms=Number(match[1])*60000+Number(match[2])*1000+(match[3]?Number(match[3].padEnd(3,'0').slice(0,3)):0);tags.push(ms);rest=raw.slice(regex.lastIndex);}if(!tags.length)continue;const text=rest.trim();if(!text)continue;for(const timeMs of tags)lines.push({timeMs,text});}lines.sort((a,b)=>a.timeMs-b.timeMs);return lines;}
@@ -45,7 +45,7 @@
      как только граф мёртв (контекст suspended / анализатор замёрз) —
      уходим на сырой элемент. Переменная audio всегда указывает на
      АКТИВНЫЙ элемент; возврат в приложение всегда на fgEl (с позицией).
-     Стратегия 8.1: корень проблемы — WebKit САМ переводит AudioContext в
+     Стратегия 9.0: корень проблемы — WebKit САМ переводит AudioContext в
      suspended при уходе в фон. Этого можно избежать штатно, см.
      ensureAudioSessionPlayback() ниже: navigator.audioSession.type=
      'playback' → AudioContext переопределяет фоновое ограничение, граф НЕ
@@ -105,7 +105,7 @@
     }catch{ /* noop */ }
   }
   window.__fmBgNote=function(m){ bgLog('native: '+m); };
-  /* ===== ФОНОВЫЙ EQ (8.1): НЕ даём WebKit убить граф в фоне =====
+  /* ===== ФОНОВЫЙ EQ (9.0): НЕ даём WebKit убить граф в фоне =====
      Первопричина бага 8.0 («звук в фоне как без эквалайзера») найдена в
      исходниках WebKit:
        1) MediaSessionManagerIOS.mm: addRestriction(WebAudio,
@@ -300,7 +300,7 @@
     if(currentTrack && !userPause && !audio.ended) startBgWatch();
     else stopBgWatch();
   }
-  function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,1),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
+  function snapshot(){const artwork=currentTrack?.artwork||currentTrack?.thumbnail||null;const lyric=currentLyric();return {ok:true,active:Boolean(currentTrack),builtIn:Boolean(currentTrack),source:'FirmyPower',appUserModelId:'FirmyPower',title:currentTrack?.title||'',artist:currentTrack?.artist||'',album:currentTrack?.album||'',albumArtist:currentTrack?.albumArtist||'',artwork,thumbnail:artwork,positionMs,durationMs:durationMs||currentTrack?.durationMs||0,playbackStatus:audio.paused?(currentTrack?'Paused':'Closed'):'Playing',controls:{play:true,pause:true,toggle:true,next:currentQueue.length>1,previous:currentQueue.length>1,stop:true,seek:true},currentTrack,currentTrackId,currentPlaylistId,currentQueue,playlists,lyrics,currentLyric:lyric,lyric,eq,searchQuery,filter,error:lastError,volume:clamp(eq.volume,0,10),speed:audio.playbackRate,shuffle:eq.shuffle,repeat:eq.repeat,wave:waveMode};}
   function currentLyric(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let cur='';for(const line of synced){if(line.timeMs<=pos)cur=line.text;else break;}return cur||(!synced.length&&lyrics.plainLines?.[0])||'';}
   function availableLyric(){return currentLyric()||lyrics.syncedLines?.[0]?.text||lyrics.plainLines?.[0]||'';}
   function currentLyricIndex(){const synced=lyrics.syncedLines||[];const pos=(audio.currentTime||0)*1000+120;let index=-1;for(let i=0;i<synced.length;i++){if(synced[i].timeMs<=pos)index=i;else break;}return index;}
@@ -334,14 +334,17 @@
   async function ensureContext(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ctx.state==='suspended')await ctx.resume();if(!audioConnected){try{sourceNode=ctx.createMediaElementSource(fgEl);preamp=ctx.createGain();stereoPanner=ctx.createStereoPanner();compressor=ctx.createDynamicsCompressor();limiter=ctx.createDynamicsCompressor();outputGain=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.82;analyser.minDecibels=-90;analyser.maxDecibels=-10;reverb=ctx.createConvolver();reverb.buffer=makeImpulseResponse();reverbGain=ctx.createGain();reverbGain.gain.value=.12;eqNodes=EQ_FREQUENCIES.map((frequency,i)=>{const node=ctx.createBiquadFilter();node.type='peaking';node.frequency.value=frequency;node.Q.value=1.41;node.gain.value=0;return node;});connectEqChain();audioConnected=true;applyEQ();}catch(err){lastError=`Audio EQ недоступен: ${err.message}`;}}return ctx;}
   /* Громкость: на iOS audio.volume ИГНОРИРУЕТСЯ (всегда читается 1) —
      поэтому реальная громкость живёт в outputGain звукового графа.
-     Пока граф не создан (до первого трека) — ставим в audio.volume. */
+     Пока граф не создан (до первого трека) — ставим в audio.volume.
+     Диапазон 0..10 (0..1000%). HTMLMediaElement.volume капается на 1.0
+     браузером, поэтому буст >100% работает только через граф (outputGain). */
   function applyVolumeNodes(){
-    const v=clamp(eq.volume,0,1);
+    const v=clamp(eq.volume,0,10);
+    const vEl=clamp(v,0,1);
     const graph=Boolean(ctx&&audioConnected&&outputGain&&!eqBypassed);
     // графовый элемент всегда на полной громкости (ею рулит outputGain),
     // сырой фоновый — на «нашей», если платформа умеет (iOS игнорирует)
-    try{fgEl.volume=graph?1:v;}catch{ /* noop */ }
-    try{ if(bgActive) bgEl.volume=v; }catch{ /* noop */ }
+    try{fgEl.volume=graph?1:vEl;}catch{ /* noop */ }
+    try{ if(bgActive) bgEl.volume=vEl; }catch{ /* noop */ }
     if(outputGain)outputGain.gain.value=graph?v:1;
   }
   /* «Полнота» (reverb): ветка с ConvolverNode подключается ТОЛЬКО когда она
@@ -518,7 +521,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
   function getRangeGain(minFreq,maxFreq){const bands=(eq.bands||[]).filter(band=>(band.frequency||0)>=minFreq&&(band.frequency||0)<maxFreq);if(!bands.length)return 0;return Math.round((bands.reduce((sum,band)=>sum+(Number(band.gain)||0),0)/bands.length)*10)/10;}
   function setRangeGain(minFreq,maxFreq,value){const bands=[...(eq.bands||cloneBands())].map(band=>{const frequency=Number(band.frequency)||0;return frequency>=minFreq&&frequency<maxFreq?{...band,gain:clamp(value,-24,24)}:{...band};});eq={...eq,bands,preset:'custom'};applyEQ();saveEQ();}
   function setBass(value){setRangeGain(20,250,value);}function setMid(value){setRangeGain(250,4000,value);}function setTreble(value){setRangeGain(4000,20001,value);}function setFullness(value){eq={...eq,fullness:clamp(value,0,1),preset:'custom'};applyEQ();saveEQ();}
-  function setVolume(value){const v=clamp(value,0,1);eq={...eq,volume:v};applyVolumeNodes();saveEQ();}
+  function setVolume(value){const v=clamp(value,0,10);eq={...eq,volume:v};applyVolumeNodes();saveEQ();}
   function setSpeed(value){const v=clamp(value,.25,4);eq={...eq,speed:v};audio.playbackRate=v;saveEQ();}
   function setShuffle(value){eq={...eq,shuffle:Boolean(value)};saveEQ();}
   function setRepeat(value){eq={...eq,repeat:['off','all','one'].includes(value)?value:'off'};saveEQ();}

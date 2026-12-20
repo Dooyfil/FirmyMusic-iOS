@@ -17,7 +17,7 @@
   }
   const defaultSettings={
     vkAccessToken:'', vkUserId:'', vkAuthMethod:'',
-    eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:0.85,
+    eqPreset:'flat', eqCustomGains:Array(32).fill(0), volume:1,
     musicSource:'vk', musicShuffle:false, musicRepeat:'off',
   };
   function _parseJSONMaybe(raw){

@@ -1,5 +1,5 @@
 'use strict';
-/* FirmyMusic 8.1 — РЕДИЗАЙН (OBSIDIAN) + эквалайзер в фоне (граф держится
+/* FirmyMusic 9.0 — РЕДИЗАЙН (OBSIDIAN) + эквалайзер в фоне (граф держится
    живым, пока WebKit его не заморозит; иначе сырой элемент без EQ).
    Фикс фонового звука: два аудио-элемента (графовый/сырой).
    Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
@@ -521,20 +521,20 @@
     setTxt($('speedLabel'), (st.speed||1)+'x');
     const sp=$('speedSelect'); if(sp) sp.value = String(st.speed||1);
 
-    const volPct = Math.round((st.volume ?? 0.85)*100);
+    const volPct = Math.round((st.volume ?? 1)*100);
     const vol=$("vol");
     // флаг перетаскивания — У КАЖДОГО слайдера свой: раньше общий
     // __volDragging залипал и второй слайдер переставал обновляться.
     // Значения/стили пишем ТОЛЬКО при изменении — раньше 4 раза в секунду.
     if(vol && !vol._dragging){
       if(Number(vol.value)!==volPct) vol.value = volPct;
-      const vp = volPct+'%';
+      const vp = (clamp(volPct,0,1000)/10)+'%';
       if(vol.style.getPropertyValue('--seek-pct')!==vp) vol.style.setProperty('--seek-pct', vp);
     }
     const vol2=$("volSet");
     if(vol2 && !vol2._dragging){
       if(Number(vol2.value)!==volPct) vol2.value = volPct;
-      const vp2 = volPct+'%';
+      const vp2 = (clamp(volPct,0,1000)/10)+'%';
       if(vol2.style.getPropertyValue('--seek-pct')!==vp2) vol2.style.setProperty('--seek-pct', vp2);
     }
     const volVal=$("volSetVal");
@@ -680,14 +680,15 @@
   $('speedSelect').addEventListener('change', e=>M.setSpeed(Number(e.target.value)||1));
 
   function syncVolumeUI(pct){
-    pct = clamp(Math.round(Number(pct)||0), 0, 100);
+    pct = clamp(Math.round(Number(pct)||0), 0, 1000);
     const vol=$('vol'); const vol2=$('volSet'); const volVal=$('volSetVal');
-    if(vol){ vol.value = pct; vol.style.setProperty('--seek-pct', pct+'%'); }
-    if(vol2){ vol2.value = pct; vol2.style.setProperty('--seek-pct', pct+'%'); }
+    const fill = (pct/10)+'%';
+    if(vol){ vol.value = pct; vol.style.setProperty('--seek-pct', fill); }
+    if(vol2){ vol2.value = pct; vol2.style.setProperty('--seek-pct', fill); }
     if(volVal) volVal.textContent = pct + '%';
     applyVolume(pct/100);
   }
-  function applyVolume(val){ M.setVolume(clamp(Number(val)||0, 0, 1)); }
+  function applyVolume(val){ M.setVolume(clamp(Number(val)||0, 0, 10)); }
   function fillRange(el){
     if(!el) return;
     const max = Number(el.max)||100;
@@ -695,7 +696,7 @@
   }
   function wireVolume(id){
     const el=$(id); if(!el) return;
-    const on = (e)=>{ const pct = clamp(Number(e.target.value)||0,0,100); fillRange(e.target); syncVolumeUI(pct); };
+    const on = (e)=>{ const pct = clamp(Number(e.target.value)||0,0,1000); fillRange(e.target); syncVolumeUI(pct); };
     el.addEventListener('input', on);
     el.addEventListener('change', on);
     // Флаг перетаскивания — свой у каждого слайдера: пока тащишь его,
@@ -1766,7 +1767,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '8.1';
+      const v = document.documentElement.getAttribute('data-version') || '9.0';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало
@@ -1778,7 +1779,7 @@
     try{ await renderHome(); }catch(e){ fmErr('init:home', (e && e.message) || e); }
     try{ await renderPlaylists(); }catch(e){ fmErr('init:playlists', (e && e.message) || e); }
     setTimeout(()=>{
-      if(document.documentElement.getAttribute('data-build')!== '36') toast('⚠ Не совпадает сборка интерфейса');
+      if(document.documentElement.getAttribute('data-build')!== '37') toast('⚠ Не совпадает сборка интерфейса');
     }, 800);
     if((window.__fmErrors || []).length){
       toast('⚠ Ошибки JS — смотри Настройки → ДИАГНОСТИКА');
