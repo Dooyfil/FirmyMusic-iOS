@@ -44,7 +44,12 @@
      Стратегия 8.0: в фоне СНАЧАЛА пробуем остаться на графе (EQ включён);
      как только граф мёртв (контекст suspended / анализатор замёрз) —
      уходим на сырой элемент. Переменная audio всегда указывает на
-     АКТИВНЫЙ элемент; возврат в приложение всегда на fgEl (с позицией). */
+     АКТИВНЫЙ элемент; возврат в приложение всегда на fgEl (с позицией).
+     Стратегия 8.1: корень проблемы — WebKit САМ переводит AudioContext в
+     suspended при уходе в фон. Этого можно избежать штатно, см.
+     ensureAudioSessionPlayback() ниже: navigator.audioSession.type=
+     'playback' → AudioContext переопределяет фоновое ограничение, граф НЕ
+     останавливается → эквалайзер действует и в фоне. */
   const fgEl=new Audio();fgEl.preload='metadata';fgEl.crossOrigin='anonymous';
   const bgEl=new Audio();bgEl.preload='metadata';
   let audio=fgEl;
@@ -100,6 +105,49 @@
     }catch{ /* noop */ }
   }
   window.__fmBgNote=function(m){ bgLog('native: '+m); };
+  /* ===== ФОНОВЫЙ EQ (8.1): НЕ даём WebKit убить граф в фоне =====
+     Первопричина бага 8.0 («звук в фоне как без эквалайзера») найдена в
+     исходниках WebKit:
+       1) MediaSessionManagerIOS.mm: addRestriction(WebAudio,
+          BackgroundProcessPlaybackRestricted) — на iOS WebAudio ЗАПРЕЩЁН
+          играть в фоне;
+       2) при уходе приложения в фон MediaSessionManagerInterface::
+          applicationDidEnterBackground() шлёт сессии прерывание
+          EnteringBackground;
+       3) PlatformMediaSession::beginInterruption() ПЕРЕД паузой спрашивает
+          клиента shouldOverrideBackgroundPlaybackRestriction();
+       4) AudioContext::shouldOverrideBackgroundPlaybackRestriction()
+          возвращает true ТОЛЬКО когда у документа playback-сессия:
+          hasPlayBackAudioSession() → navigator.audioSession.type ∈
+          {playback, playAndRecord} (DOMAudioSession::typeForDocument);
+       5) иначе — setState(Interrupted) + suspendPlayback(): граф WebAudio
+          останавливается, <audio> крутит трек без обработки. Ровно то,
+          что слышно на устройстве: звук есть, EQ нет.
+     Лечение: ставим navigator.audioSession.type='playback' ПРИ ЗАГРУЗКЕ
+     страницы (до первого ухода в фон — прерывание проверяет тип в момент
+     доставки), повторяем при сворачивании и в фоновом стороже. Один раз
+     поставленный тип сохраняется на время жизни страницы; setter у нас
+     идемпотентен (пишем только если тип не совпал). Если API недоступен
+     (audioSessionOk=false) — откатываемся на поведение 7.0: уход на сырой
+     элемент сразу, без задержек (звук гарантирован). */
+  let audioSessionOk=false;
+  function ensureAudioSessionPlayback(){
+    try{
+      const s=(typeof navigator!=='undefined')?navigator.audioSession:null;
+      if(!s) return false;
+      if(s.type!=='playback'){
+        try{ s.type='playback'; }
+        catch(e){ bgLog('audioSession.type set failed: '+((e&&e.message)||e)); }
+      }
+      const ok=s.type==='playback';
+      if(ok!==audioSessionOk){
+        audioSessionOk=ok;
+        bgLog('navigator.audioSession.type='+s.type+' -> bg override '+(ok?'ON':'OFF'));
+      }
+      return ok;
+    }catch(e){ bgLog('audioSession unavailable: '+((e&&e.message)||e)); return false; }
+  }
+  ensureAudioSessionPlayback(); // тип должен быть установлен ДО первого ухода в фон
   /* Фоновый сторож. Работает ВСЕГДА, пока должен идти трек (а не только
      когда страница скрыта): экран может погаснуть в любой момент, WebKit всё
      равно перевешивает AudioContext в suspended — и без сторожа звук умирает,
@@ -115,7 +163,8 @@
      обрабатывать звук и в фоне (эквалайзер действует). Если граф мёртв
      (контекст suspended либо анализатор молчит/замёрз) — уходим на сырой
      элемент, как раньше: звук есть всегда, EQ только впереди. */
-  let bgProbeTimer=null; let lastBgAnalyser=null;
+  let bgProbeTimer=null; let lastBgAnalyser=null; let bgProbeTries=0;
+  const GRAPH_RESUME_TRIES=2; // сколько раз пробуем поднять контекст перед уходом на сырой
   function graphOkInBg(){ return Boolean(ctx&&audioConnected&&ctx.state==='running'); }
   function readAnalyser(){
     if(!analyser) return null;
@@ -136,10 +185,23 @@
     return true;
   }
   function peakOf(a){ let p=0; for(let i=0;i<a.length;i++){ const v=a[i]<0?-a[i]:a[i]; if(v>p) p=v; } return p; }
+  /* Запас на случай, если WebKit всё же перевесил контекст, хотя playback-
+     сессия подтверждена: сначала пробуем поднять граф (resume) — это
+     заканчивается быстро (GRAPH_RESUME_TRIES × 200мс), и только потом уходим
+     на сырой элемент. Если API сессии недоступен (audioSessionOk=false) —
+     запас НЕ включаем: уходим сразу, как в 7.0, без лишней тишины. */
+  function graphResumeWorth(){ return Boolean(audioSessionOk && ctx && audioConnected && ctx.state==='suspended'); }
   /* Гарантия звука: в фоне уводим на сырой элемент ТОЛЬКО если граф мёртв. */
   function ensureRawIfGraphDead(){
     if(bgActive||swapping||userPause||!currentTrack||!pageHidden()) return;
     if(graphOkInBg()) return;           // граф жив → EQ продолжает работать в фоне
+    if(graphResumeWorth() && bgProbeTries<GRAPH_RESUME_TRIES){
+      bgProbeTries++;
+      bgLog('hidden & graph suspended -> resume try '+bgProbeTries+'/'+GRAPH_RESUME_TRIES+' (keep EQ)');
+      resumeContext();
+      scheduleGraphProbe();
+      return;
+    }
     bgLog('hidden & graph not playable -> swapToBg');
     swapToBg();
   }
@@ -153,7 +215,19 @@
      не обновился (или его нет) — граф мёртв, уходим на сырой элемент. */
   function probeGraph(){
     if(bgActive||userPause||!currentTrack||!pageHidden()) return;
-    if(!graphOkInBg()){ bgLog('probe: context not running -> swapToBg'); swapToBg(); return; }
+    if(!graphOkInBg()){
+      // контекст suspended: при подтверждённой playback-сессии даём ему
+      // шанс подняться (resume), прежде чем отказаться от EQ в фоне
+      if(graphResumeWorth() && bgProbeTries<GRAPH_RESUME_TRIES){
+        bgProbeTries++;
+        bgLog('probe: context suspended -> resume try '+bgProbeTries+'/'+GRAPH_RESUME_TRIES);
+        resumeContext();
+        bgProbeTimer=setTimeout(()=>{ bgProbeTimer=null; probeGraph(); },200);
+        return;
+      }
+      bgLog('probe: context not running -> swapToBg'); swapToBg(); return;
+    }
+    bgProbeTries=0;
     const a=readAnalyser();
     if(!a){ bgLog('probe: analyser unavailable -> swapToBg'); swapToBg(); return; }
     bgProbeTimer=setTimeout(()=>{
@@ -174,6 +248,7 @@
   function bgTick(){
     if(!currentTrack || audio.ended){ stopBgWatch(); return; }
     resumeContext();
+    ensureAudioSessionPlayback(); // напоминаем WebKit про playback-сессию
     // нативу напоминаем про сессию не каждый тик, а ~раз в 6с
     // (у натива есть собственный keep-alive таймер — это второй эшелон)
     if((bgTickN++ % 4)===0){
@@ -184,12 +259,12 @@
     }
     // САМОЛЕЧЕНИЕ: страница скрыта, а звук всё ещё «на графе».
     // Если граф МЁРТВ (контекст suspended / анализатор замёрз) — уводим на
-    // сырой элемент (звук есть, EQ нет). Если граф ЖИВ — остаёмся на нём:
+    // сырой элемент (звук есть, EQ нет), но сначала даём контексту шанс
+    // подняться (см. ensureRawIfGraphDead). Если граф ЖИВ — остаёмся на нём:
     // эквалайзер продолжает действовать в фоне.
     if(!bgActive && pageHidden() && !userPause){
       if(!graphOkInBg()){
-        bgLog('watch: hidden & graph not playable -> swapToBg');
-        swapToBg();
+        ensureRawIfGraphDead();
         return;
       }
       const cur=readAnalyser();
@@ -715,7 +790,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     bgLog('swapToFg: pos='+pos.toFixed(1)+' wasPlaying='+wasPlaying);
     swapping=true;
     audio=fgEl; bgActive=false;
-    cancelGraphProbe(); lastBgAnalyser=null;
+    cancelGraphProbe(); lastBgAnalyser=null; bgProbeTries=0;
     try{ old.pause(); }catch{}
     try{ old.removeAttribute('src'); old.load(); }catch{}
     swapping=false;
@@ -752,6 +827,11 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
      даже если WebKit не меняет visibilityState у WKWebView. Оба идемпотентны. */
   function onAppHidden(){
     bgLog('app hidden: bg='+bgActive+' paused='+audio.paused+' userPause='+userPause);
+    // СНАЧАЛА playback-сессия: прерывание EnteringBackground приходит от WebKit
+    // в этот же момент — тип должен быть установлен заранее (см. выше) и
+    // подтверждён здесь повторно.
+    ensureAudioSessionPlayback();
+    bgProbeTries=0; // счётчик resume-попыток — на каждую фоновую сессию заново
     // Нативу сразу говорим «играет»: playback-сессия должна быть активна
     // ДО того, как страница попробует play() в фоне.
     if(currentTrack && !userPause && !audio.ended) notifyNativeAudio(true);
@@ -769,6 +849,7 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     bgLog('app shown: bg='+bgActive+' paused='+audio.paused);
     cancelGraphProbe();
     lastBgAnalyser=null;
+    bgProbeTries=0;
     swapToFg();          // возвращаем EQ/громкость/спектр
     resumeContext();
     if(window.__fmResumeOnShow && currentTrack && audio.paused){
@@ -796,5 +877,5 @@ function trackTitle(track){return track?.title||track?.name||'Без назва�
     });
   }
 
-  window.FirmyMusic={get audio(){return audio;},EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
+  window.FirmyMusic={get audio(){return audio;},EQ_BAND_COUNT,EQ_FREQUENCIES,PRESETS,defaultEQ,getState:snapshot,getEQ:()=>eq,setEQ,setBand,resetEQ,applyPreset,exportEQ,importEQ,listPlaylists:refreshPlaylists,createPlaylist,renamePlaylist,deletePlaylist,duplicatePlaylist,addTracksToCurrent,addFiles,addFolder,addUrl,removeTrack,clearPlaylist,reorder,shufflePlaylist,importPlaylist,exportPlaylist,setPlaylist,playTrack,playAt,next,previous,toggle,pause,stop,seek,seekPercent,seekRatio,setVolume,setSpeed,setShuffle,setRepeat,setSearch,setFilter,setLyrics,refreshLyrics,currentLyric,availableLyric,currentLyricIndex,generatedArtwork,trackTitle,trackSource,fmtTime,clamp,getBass:()=>getRangeGain(20,250),getMid:()=>getRangeGain(250,4000),getTreble:()=>getRangeGain(4000,20001),setBass,setMid,setTreble,setFullness,myWave,allTracks,startWave,stopWave,extendWave,getWave:()=>waveMode,getListeningHistory:()=>listeningHistory,onState(cb){listeners.push(cb);return()=>{listeners=listeners.filter(x=>x!==cb);};},async init(){ensureAudioSessionPlayback();readListeningHistory();window.firmy.onMusicPlayerCommand?.(async ({command,arg}={})=>{try{if(command==='next'||command==='scroll'){if(command==='scroll'&&String(arg||'next')==='previous')await previous();else await next();}else if(command==='previous')await previous();else if(command==='toggle'||command==='playpause'||command==='playPause')await toggle();else if(command==='play'){if(audio.paused)await toggle();}else if(command==='pause')await pause();else if(command==='stop')await stop();else if(command==='rewind')seek(Math.max(0,positionMs-10000));else if(command==='fastForward')seek(positionMs+10000);else if(command==='seek')seek(Number(arg)||0);else if(command==='volume')setVolume(Number(arg));else if(command==='shuffle')setShuffle(arg===true||arg==='true'?true:!eq.shuffle);else if(command==='repeat')setRepeat(arg||'all');}catch{ /* noop */ }});try{const saved=await window.firmy.getSettings();const savedEQ=saved.musicEQ||{};eq={...defaultEQ(),...savedEQ,bands:(savedEQ.bands||cloneBands()).slice(0,EQ_BAND_COUNT)};while(eq.bands.length<EQ_BAND_COUNT)eq.bands.push(cloneBands()[eq.bands.length]);applyEQ();applyVolumeNodes();audio.playbackRate=clamp(eq.speed,.25,4);}catch{ /* noop */ }await refreshPlaylists();startSpectrum();emit();}};
 })();
