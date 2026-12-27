@@ -1,9 +1,11 @@
 'use strict';
-/* FirmyMusic 9.0 — РЕДИЗАЙН (OBSIDIAN) + эквалайзер в фоне (граф держится
-   живым, пока WebKit его не заморозит; иначе сырой элемент без EQ).
-   Фикс фонового звука: два аудио-элемента (графовый/сырой).
-   Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ЕЩЁ + мини-плеер; плеер и текст
-   песни живут прямо на Главной (без полноэкранного оверлея).
+/* FirmyMusic 9.1 — ДРУЗЬЯ (песни друзей VK) + ОТДЕЛЬНЫЙ ПЛЕЕР: тап по
+   мини-плееру в любой вкладке открывает полноэкранный плеер, смахивание
+   вниз возвращает на вкладку. РЕДИЗАЙН (OBSIDIAN) + эквалайзер в фоне
+   (граф держится живым, пока WebKit его не заморозит; иначе сырой элемент
+   без EQ). Фикс фонового звука: два аудио-элемента (графовый/сырой).
+   Вкладки: ГЛАВНАЯ / ПОИСК / МЕДИА / ДРУЗЬЯ / ЕЩЁ + мини-плеер; плеер и текст
+   песни живут на Главной, отдельный плеер — оверлей поверх любой вкладки.
    Движок отдаёт state: currentTrack / positionMs / durationMs /
    playbackStatus / currentQueue / wave (см. music-player.js snapshot).
    4 способа входа: (1) логин+пароль (Kate direct grant — единственный
@@ -36,7 +38,7 @@
     fmErr('Promise', r.message || String(r));
   });
 
-  const screens = ['home','search','playlists','settings'];
+  const screens = ['home','search','playlists','friends','settings'];
   let activeTab = 'home';
   let playerOpen = false;
   let searchResults = [];
@@ -64,9 +66,15 @@
     return s ? s.toUpperCase() : 'URL';
   }
 
-  /* ================= tabs + полноэкранный плеер ================= */
+  /* ================= вкладки + ОТДЕЛЬНЫЙ ПЛЕЕР (9.1) =================
+     Тап по мини-плееру в ЛЮБОЙ вкладке поднимает полноэкранный оверлей
+     #playerOverlay: карточка #playerCard переносится в него (все кнопки/
+     синхронизация работают по ID — код ничего не дублирует). Смахивание
+     вниз (или ⌄ / ручка) закрывает оверлей: карточка возвращается на
+     Главную, а активной остаётся вкладка, с которой плеер открыли.
+     showTab('player') — старый путь «показать плеер» после старта трека,
+     теперь он ведёт в тот же отдельный плеер. */
   function showTab(name){
-    // «плеер» — больше не вкладка, а оверлей поверх интерфейса
     if(name==='player'){ openPlayer(); return; }
     closePlayer();
     activeTab = name;
@@ -79,17 +87,80 @@
     if(name==='playlists') renderPlaylists();
     if(name==='search') renderSearchResults(searchResults);
     if(name==='home') renderHome();
+    if(name==='friends') renderFriends();
   }
   function openPlayer(){
-    // 4.7: полноэкранного оверлея больше нет — плеер живёт на Главной
-    showTab('home');
+    const ov = $('playerOverlay'), card = $('playerCard'), slot = $('fpSlot');
+    if(!ov || !card || !slot){ showTab('home'); return; } // нет оверлея — как раньше
+    if(playerOpen) return;
+    playerOpen = true;
+    if(card.parentNode !== slot) slot.appendChild(card);
+    ov.hidden = false;
+    ov.setAttribute('aria-hidden','false');
+    ov.style.transition = 'none';
+    ov.style.transform = '';
+    ov.style.opacity = '';
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      ov.style.transition = '';
+      ov.classList.add('open');
+    }));
   }
   function closePlayer(){
     if(!playerOpen) return;
     playerOpen = false;
-    const ov = $('screen-player');
-    if(ov){ ov.classList.remove('open'); ov.setAttribute('aria-hidden','true'); }
+    const ov = $('playerOverlay');
+    if(!ov) return;
+    ov.classList.remove('open');
+    ov.style.transition = '';
+    ov.style.transform = '';
+    ov.style.opacity = '';
+    ov.setAttribute('aria-hidden','true');
+    setTimeout(()=>{
+      ov.hidden = true;
+      const card = $('playerCard'), home = $('playerHomeSlot');
+      if(card && home && card.parentNode !== home) home.appendChild(card);
+    }, 360);
   }
+  /* смахивание вниз закрывает отдельный плеер → возврат на вкладку */
+  (function bindPlayerSwipe(){
+    const ov = $('playerOverlay');
+    if(!ov) return;
+    let drag = null;
+    ov.addEventListener('touchstart', (e)=>{
+      if(!playerOpen || e.touches.length !== 1) return;
+      const t = e.target;
+      // жест НЕ начинаем с кнопок/ползунков — ими управляют пальцем
+      if(t && t.closest && t.closest('input, button, .scrub, .pad, .chips, .vol-row, .sleep-bar')){ drag = null; return; }
+      const slot = $('fpSlot');
+      if(slot && slot.contains(t) && slot.scrollTop > 0){ drag = null; return; }
+      drag = { y: e.touches[0].clientY, dy: 0 };
+      ov.style.transition = 'none';
+    }, { passive:true });
+    ov.addEventListener('touchmove', (e)=>{
+      if(!drag) return;
+      const dy = e.touches[0].clientY - drag.y;
+      if(dy <= 0){ // вверх — отдаём жест системе, пусть скроллится карточка
+        drag = null; ov.style.transition=''; ov.style.transform=''; ov.style.opacity='';
+        return;
+      }
+      if(e.cancelable) e.preventDefault(); // вниз тянем мы, а не скролл
+      drag.dy = dy;
+      ov.style.transform = 'translateY(' + dy + 'px)';
+      ov.style.opacity = String(Math.max(.3, 1 - dy/560));
+    }, { passive:false });
+    const end = ()=>{
+      if(!drag) return;
+      const dy = drag.dy; drag = null;
+      ov.style.transition = '';
+      ov.style.transform = '';
+      ov.style.opacity = '';
+      if(dy > 100) closePlayer();
+    };
+    ov.addEventListener('touchend', end);
+    ov.addEventListener('touchcancel', end);
+    const fc = $('fpClose'); if(fc) fc.addEventListener('click', closePlayer);
+    const fg = $('fpGrab'); if(fg) fg.addEventListener('click', closePlayer);
+  })();
   document.querySelectorAll('.dock-btn[data-tab]').forEach(b=>b.addEventListener('click', ()=>showTab(b.dataset.tab)));
 
   /* ================= toast ================= */
@@ -973,9 +1044,10 @@
   }
   /* Общий рендер строк внутри открытого плейлиста (локального или VK):
      песни видны ТОЛЬКО здесь — в очередь снизу не вываливаются. */
-  function fillDetailRows(tracks, pick){
-    const box=$('plTracks');
+  function fillDetailRows(tracks, pick, boxSel){
+    const box = boxSel ? ((typeof boxSel === 'string') ? $(boxSel) : boxSel) : $('plTracks');
     if(!box) return;
+    box._tracks = tracks || [];
     fillDetailRows._tracks = tracks || [];
     const curId = String((M.getState().currentTrack||{}).id ?? '');
     box.innerHTML = tracks.map((t,i)=>{
@@ -1021,7 +1093,7 @@
       setTxt($('plDetailName'), title||'VK плейлист');
       setTxt($('plDetailMeta'), (count||0) + ' треков');
       const box=$('plTracks');
-      if(box) box.innerHTML='<div class="empty loading">Загружаю треки VK…</div>';
+      if(box){ box.innerHTML='<div class="empty loading">Загружаю треки VK…</div>'; box._tracks = []; }
       mediaView('detail');
       let tracks = (renderPlaylists._vkTracks||{})[key];
       if(!tracks){
@@ -1583,7 +1655,7 @@
 
   /* ---- Медиа: играть весь открытый плейлист ---- */
   async function playDetail(shuffle){
-    const tracks = (fillDetailRows._tracks || []);
+    const tracks = (($('plTracks') && $('plTracks')._tracks) || fillDetailRows._tracks || []);
     if(!tracks.length){ toast('В плейлисте пока нет треков'); return; }
     try{
       const list = shuffle ? shuffled(tracks) : tracks;
@@ -1594,6 +1666,114 @@
   }
   const bpall = $('btnPlPlayAll'); if(bpall) bpall.addEventListener('click', ()=>playDetail(false));
   const bpsh = $('btnPlShuffle'); if(bpsh) bpsh.addEventListener('click', ()=>playDetail(true));
+
+  /* ================= ДРУЗЬЯ (9.1) =================
+     Вкладка «Друзья»: список друзей аккаунта VK (friends.get), тап по
+     другу открывает ЕГО песни (audio.get по owner_id) — очередь при
+     воспроизведении = ровно его треки, ничего общего не подмешивается.
+     Список кэшируется на 60 с; треки каждого друга — до перезапуска. */
+  function friendsView(which){
+    const b=$('frBrowse'), d=$('frDetail');
+    if(b) b.hidden = which!=='list';
+    if(d) d.hidden = which!=='detail';
+  }
+  function paintFriends(){
+    const box=$('frList'); if(!box) return;
+    const list = renderFriends._list||[];
+    const q = (($('frSearch') && $('frSearch').value)||'').trim().toLowerCase();
+    const fl = q ? list.filter(f=>String(f.name).toLowerCase().includes(q)) : list;
+    box.innerHTML = fl.map((f,i)=>{
+      const av = f.photo
+        ? '<img src="'+esc(f.photo)+'" alt="">'
+        : esc((f.name||'?').charAt(0).toUpperCase());
+      return '<div class="row fr" data-fri="'+i+'" style="--i:'+Math.min(i,8)+'">'+
+        '<div class="r-cover fr-av">'+av+'</div>'+
+        '<div class="r-meta"><div class="r-title">'+esc(f.name)+'</div>'+
+        '<div class="r-sub">'+(f.online ? '<i class="fr-dot"></i>онлайн' : 'песни друга')+'</div></div>'+
+        '<div class="r-dur">♪</div>'+
+      '</div>';
+    }).join('') || '<div class="empty">'+(q ? 'Ничего не найдено' : 'Друзей нет')+'</div>';
+    box.querySelectorAll('[data-fri]').forEach(el=>{
+      el.addEventListener('click', ()=>{
+        const f = fl[Number(el.getAttribute('data-fri'))];
+        if(f) openFriendDetail(f);
+      });
+    });
+  }
+  async function renderFriends(refresh){
+    const box=$('frList'); if(!box) return;
+    let on=false;
+    try{ on = !!(await F.getVKStatus()).connected; }catch{}
+    if(!on){
+      friendsView('list');
+      setTxt($('frCount'),'VK не подключён');
+      box.innerHTML='<div class="empty">VK не подключён — войди во вкладке «Ещё»</div>';
+      return;
+    }
+    let list = renderFriends._list;
+    if(refresh || !list || (Date.now()-(renderFriends._at||0)) > 60000){
+      box.innerHTML='<div class="empty loading">Загружаю друзей…</div>';
+      try{
+        const r = await F.remoteMusicFriends();
+        list = (r && r.items) || [];
+        renderFriends._list = list;
+        renderFriends._at = Date.now();
+      }catch(e){
+        box.innerHTML='<div class="empty err">⚠ Не удалось загрузить друзей<br><span class="dim">'+
+          esc(String((e && e.message) || e))+'</span></div>';
+        setTxt($('frCount'),'ошибка загрузки');
+        return;
+      }
+    }
+    setTxt($('frCount'), list.length + ' друзей');
+    paintFriends();
+  }
+  async function openFriendDetail(f){
+    try{
+      friendsView('detail');
+      const first = String(f.name||'').split(' ')[0] || 'друга';
+      setTxt($('frDetailName'), f.name);
+      setTxt($('frDetailMeta'), 'загружаю песни…');
+      const box=$('frTracks');
+      if(box){ box.innerHTML='<div class="empty loading">Загружаю песни '+esc(first)+'…</div>'; box._tracks = []; }
+      renderFriends._tracks = renderFriends._tracks || {};
+      let tracks = renderFriends._tracks[String(f.id)];
+      if(!tracks){
+        const res = await F.remoteMusicFriendTracksAll(f.id);
+        tracks = (res && res.items) || [];
+        renderFriends._tracks[String(f.id)] = tracks;
+      }
+      setTxt($('frDetailMeta'), tracks.length + ' треков');
+      if(!tracks.length){
+        if(box) box.innerHTML='<div class="empty">У '+esc(first)+' нет доступных песен</div>';
+        return;
+      }
+      fillDetailRows(tracks, async (i,list)=>{
+        await M.playTrack(list[i], list); // очередь = ТОЛЬКО его треки
+      }, box);
+    }catch(e){
+      const box=$('frTracks');
+      if(box) box.innerHTML='<div class="empty err">⚠ Не удалось загрузить песни<br><span class="dim">'+
+        esc(String((e && e.message) || e))+'</span></div>';
+      console.warn('friendTracks', e);
+    }
+  }
+  const frBackBtn=$('frBack'); if(frBackBtn) frBackBtn.addEventListener('click', ()=>friendsView('list'));
+  const frSearchEl=$('frSearch'); if(frSearchEl) frSearchEl.addEventListener('input', paintFriends);
+  const frRefreshBtn=$('btnFrRefresh');
+  if(frRefreshBtn) frRefreshBtn.addEventListener('click', ()=>renderFriends(true));
+  async function playFriendDetail(shuffle){
+    const tracks = (($('frTracks') && $('frTracks')._tracks) || []);
+    if(!tracks.length){ toast('Песен нет'); return; }
+    try{
+      const list = shuffle ? shuffled(tracks) : tracks;
+      await M.playTrack(list[0], list);
+      showTab('player'); // отдельный плеер → смахивание вниз вернёт сюда
+      if(shuffle) toast('Перемешано ◈');
+    }catch(e){ toast((e && e.message) || String(e)); }
+  }
+  const frpa=$('frPlayAll'); if(frpa) frpa.addEventListener('click', ()=>playFriendDetail(false));
+  const frsh=$('frShuffle'); if(frsh) frsh.addEventListener('click', ()=>playFriendDetail(true));
 
   /* ---- Ещё: очистка данных ---- */
   const bch = $('btnClearHistory');
@@ -1767,7 +1947,7 @@
     const vc = $('verChip');
     if(vc){
       const b = document.documentElement.getAttribute('data-build');
-      const v = document.documentElement.getAttribute('data-version') || '9.0';
+      const v = document.documentElement.getAttribute('data-version') || '9.1';
       vc.textContent = b ? (v+' · b'+b) : v;
     }
     // Каждый шаг изолирован: раньше одно исключение в syncAll() убивало

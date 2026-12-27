@@ -1123,3 +1123,84 @@ body:not(.playing) .row.playing .r-num::after{ animation-play-state:paused; }
 @media (prefers-reduced-motion: reduce){
   .bl-bg i, .big-lyrics{ animation:none; }
 }
+
+/* ============================================================
+   ОТДЕЛЬНЫЙ ПЛЕЕР (9.1) — оверлей по тапу на мини-плеер.
+   Смахивание вниз (или ⌄ / ручка) закрывает и возвращает
+   на вкладку, с которой открыли.
+   ============================================================ */
+.fplayer{
+  position:fixed; inset:0; z-index:40; display:flex; flex-direction:column;
+  padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px);
+  background:linear-gradient(180deg, #0b0b10 0%, #050507 55%, #08080c 100%);
+  transform:translateY(100%); opacity:0;
+  transition:transform .34s cubic-bezier(.2,.9,.3,1), opacity .28s ease;
+  will-change:transform, opacity;
+}
+.fplayer[hidden]{ display:none; }
+.fplayer.open{ transform:translateY(0); opacity:1; }
+.fp-bg{ position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+.fp-bg i{
+  position:absolute; display:block; border-radius:50%; opacity:.4; will-change:transform;
+  animation:drift 40s ease-in-out infinite alternate;
+}
+.fp-bg i:nth-child(1){ width:80vmax; height:80vmax; left:-28vmax; top:-30vmax;
+  background:radial-gradient(circle closest-side, rgba(255,255,255,.15), rgba(255,255,255,.04) 48%, transparent 82%); }
+.fp-bg i:nth-child(2){ width:64vmax; height:64vmax; right:-30vmax; top:22vh;
+  background:radial-gradient(circle closest-side, rgba(210,214,224,.11), rgba(210,214,224,.03) 46%, transparent 82%);
+  animation-duration:34s; animation-delay:-8s; }
+.fp-bg i:nth-child(3){ width:90vmax; height:90vmax; left:4vw; bottom:-52vmax;
+  background:radial-gradient(circle closest-side, rgba(170,176,190,.11), rgba(170,176,190,.03) 46%, transparent 82%);
+  animation-duration:47s; animation-delay:-16s; }
+.fp-top{ position:relative; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.fp-x{
+  width:40px; height:40px; border-radius:999px; display:grid; place-items:center;
+  font-size:20px; font-weight:900; line-height:1; color:#fff;
+  background:rgba(255,255,255,.10); border:1px solid var(--line-2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25);
+}
+.fp-x:active{ transform:scale(.9); }
+.fp-kicker{
+  display:flex; align-items:center; gap:7px;
+  font-family:var(--mono); font-size:9px; font-weight:900;
+  letter-spacing:.24em; text-transform:uppercase; color:var(--dim);
+}
+.fp-top-r{ width:40px; flex:0 0 auto; }
+.fp-grab{ position:relative; z-index:2; display:flex; justify-content:center; padding:12px 0 4px; }
+.fp-grab i{
+  display:block; width:46px; height:5px; border-radius:99px;
+  background:rgba(255,255,255,.30); box-shadow:inset 0 1px 2px rgba(0,0,0,.55);
+}
+.fp-slot{
+  position:relative; z-index:2; flex:1 1 auto; min-height:0;
+  overflow-y:auto; -webkit-overflow-scrolling:touch;
+  display:flex; flex-direction:column; justify-content:center;
+  justify-content:safe center;
+  padding:6px 0;
+}
+.fp-slot > .player{ width:100%; max-width:520px; margin:0 auto; flex:0 0 auto; }
+.fp-hint{
+  position:relative; z-index:2; text-align:center; padding-top:12px;
+  font-family:var(--mono); font-size:8.5px; font-weight:900;
+  letter-spacing:.2em; text-transform:uppercase; color:var(--dimmer);
+}
+@media (prefers-reduced-motion: reduce){
+  .fplayer{ transition:none; }
+  .fp-bg i{ animation:none; }
+}
+
+/* ============================================================
+   ДРУЗЬЯ (9.1) — строки друзей и их песни
+   ============================================================ */
+.row.fr{ cursor:pointer; }
+.fr-av{
+  border-radius:50%; overflow:hidden;
+  background:var(--grad); color:#0a0a0c;
+  font-weight:900; font-size:17px;
+}
+.fr-dot{
+  display:inline-block; width:6px; height:6px; border-radius:50%;
+  background:#7dffa8; box-shadow:0 0 8px rgba(125,255,168,.9);
+  margin-right:6px; vertical-align:middle;
+}
+.dock-btn span{ white-space:nowrap; }

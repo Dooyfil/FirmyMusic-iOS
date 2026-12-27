@@ -444,6 +444,42 @@
     return { ok:true, source:'vk', items, total };
   }
 
+  /* ===== ДРУЗЬЯ (9.1): список друзей аккаунта + песни конкретного друга =====
+     friends.get не требует audio.* — просит только право friends (у токена
+     прямого входа по паролю оно есть). Песни друга — audio.get ТОЛЬКО по
+     owner_id (без album_id), страницами, как у плейлиста: VK отдаёт по 200. */
+  async function remoteMusicFriends(limit=500){
+    const res = await vkRequest('friends.get', {
+      count: Math.min(1000, Number(limit)||500),
+      order: 'hints',
+      fields: 'photo_100,photo_50,online,domain'
+    });
+    const items = (res?.items||res||[]).map(f=>({
+      id: Number(f.id),
+      name: ((f.first_name||'') + ' ' + (f.last_name||'')).trim() || ('id' + f.id),
+      photo: f.photo_100 || f.photo_200 || f.photo_50 || null,
+      online: !!f.online
+    }));
+    return { ok:true, items, total: Number(res?.count||items.length) };
+  }
+  async function remoteMusicFriendTracks(ownerId, offset=0){
+    const params = { count:200, offset: Number(offset)||0, owner_id: String(ownerId) };
+    const res = await vkRequest('audio.get', params);
+    const items = (res?.items||res||[]).map(normalizeVKTrack);
+    return { ok:true, source:'vk', items, total: Number(res?.count||items.length) };
+  }
+  async function remoteMusicFriendTracksAll(ownerId){
+    let items=[], total=0, offset=0;
+    for(let page=0; page<3; page++){
+      const r = await remoteMusicFriendTracks(ownerId, offset);
+      items = items.concat(r.items||[]);
+      total = r.total||items.length;
+      if(!r.items || !r.items.length || items.length>=total || items.length>=600) break;
+      offset = items.length;
+    }
+    return { ok:true, source:'vk', items, total };
+  }
+
   // ---- VK auth (token paste + oauth link) ----
   async function loginVK(){
     // On iOS wrapper we'll intercept the redirect; in browser show instructions.
@@ -818,6 +854,7 @@
   window.firmy = {
     getSettings, patchSettings, onSettingsChanged,
     remoteMusicSearch, remoteMusicRecommendations, remoteMusicMyTracks, remoteMusicPlaylists, remoteMusicPlaylistTracks, remoteMusicPlaylistAll,
+    remoteMusicFriends, remoteMusicFriendTracks, remoteMusicFriendTracksAll,
     setVKCredentials, getVKStatus, loginVK, loginVKPass, verifyVK, checkToken,
     blessVk, getBlessStatus:()=>({ status: window.__fmBlessStatus || 'не запускалось', log: (window.__fmBlessLog || []).slice() }),
     audioReady: isAudioOk,

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="37" data-version="9.0" data-theme="pulse">
+<html lang="ru" data-build="38" data-version="9.1" data-theme="pulse">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
@@ -30,7 +30,7 @@
           <div class="logo-sub" id="vkStatusText">VK не подключён</div>
         </div>
       </div>
-      <span class="ver-chip" id="verChip">9.0</span>
+      <span class="ver-chip" id="verChip">9.1</span>
       <button class="vk-pill" id="btnVk">
         <span class="vk-dot"></span>
         <span id="btnVkLabel">Вход</span>
@@ -43,7 +43,10 @@
       <!-- ================= ГЛАВНАЯ: плеер + текст песни + тихие действия ================= -->
       <section class="view active" id="screen-home">
 
-        <!-- ПЛЕЕР -->
+        <!-- ПЛЕЕР: живёт в этом слоте; тап по мини-плееру переносит карточку
+             в отдельный полноэкранный плеер (#playerOverlay), закрытие
+             возвращает её обратно (9.1) -->
+        <div id="playerHomeSlot">
         <div class="player glass" id="playerCard">
           <div class="p-top">
             <span class="p-live"><i class="pulse" id="pLiveDot"></i><span id="pLiveLabel">НИЧЕГО НЕ ИГРАЕТ</span></span>
@@ -112,6 +115,7 @@
             <span class="vol-val" id="volVal">100</span>
           </div>
         </div>
+        </div><!-- /playerHomeSlot -->
 
         <!-- БЫСТРЫЕ ДЕЙСТВИЯ — крупные стеклянные плитки (7.0) -->
         <div class="qa-grid">
@@ -277,6 +281,48 @@
         </div>
       </section>
 
+      <!-- ================= ДРУЗЬЯ (9.1) ================= -->
+      <section class="view" id="screen-friends">
+        <div class="v-head row">
+          <div>
+            <div class="v-kicker">VK ДРУЗЬЯ</div>
+            <h1>Друзья</h1>
+            <p id="frCount">0 друзей</p>
+          </div>
+          <div class="head-btns">
+            <button class="ghost-btn" id="btnFrRefresh">⟳ ОБНОВИТЬ</button>
+          </div>
+        </div>
+
+        <!-- список: тап по другу открывает его песни -->
+        <div id="frBrowse">
+          <div class="find glass find-sm">
+            <span class="find-ico">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            </span>
+            <input id="frSearch" placeholder="Поиск среди друзей" autocomplete="off">
+          </div>
+          <div class="rows" id="frList"></div>
+        </div>
+
+        <!-- песни друга: очередь = только его треки -->
+        <div id="frDetail" hidden>
+          <button class="ghost-btn back-btn" id="frBack">‹ К ДРУЗЬЯМ</button>
+          <div class="v-head row mt">
+            <div>
+              <div class="v-kicker">ПЕСНИ ДРУГА</div>
+              <h2 id="frDetailName">Друг</h2>
+              <p id="frDetailMeta">0 треков</p>
+            </div>
+            <div class="head-btns">
+              <button class="ghost-btn" id="frPlayAll">▶ ИГРАТЬ</button>
+              <button class="ghost-btn" id="frShuffle">◈ ПЕРЕМЕШАТЬ</button>
+            </div>
+          </div>
+          <div class="rows" id="frTracks"></div>
+        </div>
+      </section>
+
       <!-- ================= ЕЩЁ ================= -->
       <section class="view" id="screen-settings">
         <div class="v-head">
@@ -427,8 +473,8 @@
           <div class="about-logo">
             <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
           </div>
-          <div class="about-name">FirmyMusic 9.0</div>
-          <div class="about-sub">ФОН · VK-ПЛЕЙЛИСТЫ · BUILD 37</div>
+          <div class="about-name">FirmyMusic 9.1</div>
+          <div class="about-sub">ДРУЗЬЯ · ОТДЕЛЬНЫЙ ПЛЕЕР · BUILD 38</div>
           <div class="about-sub dim">Мобильная версия плеера FirmyPower</div>
         </div>
       </section>
@@ -467,6 +513,10 @@
     <button class="dock-btn" data-tab="playlists">
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
       <span>МЕДИА</span>
+    </button>
+    <button class="dock-btn" data-tab="friends">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19.5c.7-3.3 3-5.2 5.5-5.2s4.8 1.9 5.5 5.2"/><circle cx="17.2" cy="9.2" r="2.5"/><path d="M16.7 14.3c2.3.2 3.7 1.9 4.2 4.4"/></svg>
+      <span>ДРУЗЬЯ</span>
     </button>
     <button class="dock-btn" data-tab="settings">
       <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
@@ -522,6 +572,22 @@
         <button class="sq" id="blNextBtn" aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg></button>
       </div>
     </div>
+  </div>
+
+  <!-- ================= ОТДЕЛЬНЫЙ ПЛЕЕР (9.1) =================
+       Открывается тапом по мини-плееру в ЛЮБОЙ вкладке: сюда переносится
+       карточка #playerCard. Смахивание вниз (или ⌄ / ручка) закрывает и
+       возвращает на вкладку, с которой открыли. -->
+  <div class="fplayer" id="playerOverlay" hidden aria-hidden="true">
+    <div class="fp-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="fp-top">
+      <button class="fp-x" id="fpClose" aria-label="Свернуть плеер">⌄</button>
+      <span class="fp-kicker"><i class="pulse"></i> СЕЙЧАС ИГРАЕТ</span>
+      <span class="fp-top-r"></span>
+    </div>
+    <div class="fp-grab" id="fpGrab" aria-hidden="true"><i></i></div>
+    <div class="fp-slot" id="fpSlot"></div>
+    <div class="fp-hint">Смахни вниз, чтобы вернуться</div>
   </div>
 
   <script src="./bridge.js"></script>
