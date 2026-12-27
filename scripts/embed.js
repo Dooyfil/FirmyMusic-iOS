@@ -16,6 +16,36 @@ if (css.includes('</style')) { console.error('FATAL: CSS contains </style'); pro
 
 let html = read('index.html');
 
+/* Синхронизация штампов сборки: data-build/data-version в index.html обязаны
+   совпадать с Info.plist и project.pbxproj. Иначе нативная проверка в WebView
+   (сравнивает CFBundleVersion с data-build) покажет ЛОЖНЫЙ алерт
+   «⚠ СТАРЫЙ КЭШ: страница сборки N вместо M» — как в релизе 9.1 b38,
+   где Info.plist остался на 37. Падаем здесь, чтобы это нельзя было
+   пропустить ни при сборке embedded.html, ни при релизе. */
+(function checkStampSync() {
+  const root = path.join(__dirname, '..');
+  const plist = fs.readFileSync(path.join(root, 'ios', 'FirmyMusic', 'Info.plist'), 'utf8');
+  const pbx = fs.readFileSync(path.join(root, 'ios', 'FirmyMusic.xcodeproj', 'project.pbxproj'), 'utf8');
+  const grab = (re, s) => (String(s).match(re) || [])[1];
+  const htmlBuild = grab(/data-build="(\d+)"/, html);
+  const htmlVer = grab(/data-version="([\d.]+)"/, html);
+  const plistBuild = grab(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/, plist);
+  const plistVer = grab(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/, plist);
+  const pbxBuild = grab(/CURRENT_PROJECT_VERSION = (\d+);/, pbx);
+  const pbxVer = grab(/MARKETING_VERSION = ([\d.]+);/, pbx);
+  const bad = [];
+  if (htmlBuild !== plistBuild) bad.push('index.html data-build=' + htmlBuild + ' != Info.plist CFBundleVersion=' + plistBuild);
+  if (htmlVer !== plistVer) bad.push('index.html data-version=' + htmlVer + ' != Info.plist CFBundleShortVersionString=' + plistVer);
+  if (htmlBuild !== pbxBuild) bad.push('index.html data-build=' + htmlBuild + ' != pbxproj CURRENT_PROJECT_VERSION=' + pbxBuild);
+  if (htmlVer !== pbxVer) bad.push('index.html data-version=' + htmlVer + ' != pbxproj MARKETING_VERSION=' + pbxVer);
+  if (bad.length) {
+    console.error('FATAL: несинхронизированные версии сборки (иначе на iPhone будет ложный алерт «СТАРЫЙ КЭШ»):');
+    bad.forEach(b => console.error('  - ' + b));
+    console.error('  Обнови index.html, ios/FirmyMusic/Info.plist и project.pbxproj одновременно.');
+    process.exit(1);
+  }
+})();
+
 const cssTagLF = '<link rel="stylesheet" href="./karaoke.css">\n  <link rel="stylesheet" href="./style.css">';
 const cssTagCRLF = cssTagLF.replace(/\n/g, '\r\n');
 const cssTag = html.includes(cssTagLF) ? cssTagLF : (html.includes(cssTagCRLF) ? cssTagCRLF : null);
