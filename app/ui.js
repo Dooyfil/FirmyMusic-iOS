@@ -116,6 +116,9 @@
     ov.style.opacity = '';
     ov.setAttribute('aria-hidden','true');
     setTimeout(()=>{
+      // плеер успели открыть заново, пока шла анимация закрытия —
+      // не прячем оверлей и не увозим карточку обратно (гонка 9.1)
+      if(playerOpen) return;
       ov.hidden = true;
       const card = $('playerCard'), home = $('playerHomeSlot');
       if(card && home && card.parentNode !== home) home.appendChild(card);
@@ -1702,8 +1705,10 @@
   }
   async function renderFriends(refresh){
     const box=$('frList'); if(!box) return;
+    const req = (renderFriends._req = (renderFriends._req||0) + 1); // против гонок двойного входа
     let on=false;
     try{ on = !!(await F.getVKStatus()).connected; }catch{}
+    if(req !== renderFriends._req) return;
     if(!on){
       friendsView('list');
       setTxt($('frCount'),'VK не подключён');
@@ -1715,10 +1720,12 @@
       box.innerHTML='<div class="empty loading">Загружаю друзей…</div>';
       try{
         const r = await F.remoteMusicFriends();
+        if(req !== renderFriends._req) return; // вкладку уже переключили
         list = (r && r.items) || [];
         renderFriends._list = list;
         renderFriends._at = Date.now();
       }catch(e){
+        if(req !== renderFriends._req) return;
         box.innerHTML='<div class="empty err">⚠ Не удалось загрузить друзей<br><span class="dim">'+
           esc(String((e && e.message) || e))+'</span></div>';
         setTxt($('frCount'),'ошибка загрузки');
@@ -1729,6 +1736,9 @@
     paintFriends();
   }
   async function openFriendDetail(f){
+    // токен запроса: если пользователь уже открыл другого друга,
+    // поздний ответ НЕ должен затереть его экран (гонка 9.1)
+    const req = (openFriendDetail._req = (openFriendDetail._req||0) + 1);
     try{
       friendsView('detail');
       const first = String(f.name||'').split(' ')[0] || 'друга';
@@ -1740,9 +1750,11 @@
       let tracks = renderFriends._tracks[String(f.id)];
       if(!tracks){
         const res = await F.remoteMusicFriendTracksAll(f.id);
+        if(req !== openFriendDetail._req) return; // это уже чужой экран
         tracks = (res && res.items) || [];
         renderFriends._tracks[String(f.id)] = tracks;
       }
+      if(req !== openFriendDetail._req) return;
       setTxt($('frDetailMeta'), tracks.length + ' треков');
       if(!tracks.length){
         if(box) box.innerHTML='<div class="empty">У '+esc(first)+' нет доступных песен</div>';
@@ -1752,6 +1764,7 @@
         await M.playTrack(list[i], list); // очередь = ТОЛЬКО его треки
       }, box);
     }catch(e){
+      if(req !== openFriendDetail._req) return; // опоздавшая ошибка чужого друга
       const box=$('frTracks');
       if(box) box.innerHTML='<div class="empty err">⚠ Не удалось загрузить песни<br><span class="dim">'+
         esc(String((e && e.message) || e))+'</span></div>';
