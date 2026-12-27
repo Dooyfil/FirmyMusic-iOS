@@ -67,6 +67,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000080000000000000003 /* Build configuration list for PBXNativeTarget "FirmyMusic" */;
 			buildPhases = (
+				A100000B0000000000000001 /* Check build stamps */,
 				A10000070000000000000001 /* Sources */,
 				A10000040000000000000001 /* Frameworks */,
 				A10000070000000000000002 /* Resources */,
@@ -125,6 +126,23 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A100000B0000000000000001 /* Check build stamps */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Check build stamps";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -u; H=\"${SRCROOT}/../app/index.html\"; E=\"${SRCROOT}/../app/embedded.html\"; P=\"${SRCROOT}/FirmyMusic/Info.plist\"; HB=$(grep -oE 'data-build=\"[0-9]+\"' \"$H\" | head -1 | grep -oE '[0-9]+' || true); HV=$(grep -oE 'data-version=\"[0-9.]+\"' \"$H\" | head -1 | grep -oE '[0-9.]+' || true); EB=$(grep -oE 'data-build=\"[0-9]+\"' \"$E\" | head -1 | grep -oE '[0-9]+' || true); PB=$(/usr/libexec/PlistBuddy -c Print:CFBundleVersion \"$P\" || true); PV=$(/usr/libexec/PlistBuddy -c Print:CFBundleShortVersionString \"$P\" || true); if [ \"$HB\" != \"$PB\" ] || [ \"$HV\" != \"$PV\" ] || [ \"$EB\" != \"$HB\" ]; then echo \"error: Build stamps diverged: index.html $HV b$HB / embedded b$EB / Info.plist $PV b$PB. Update index.html, Info.plist and project.pbxproj together, then run node scripts/embed.js.\"; exit 1; fi; echo \"build stamps OK: $HV b$HB\"";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A10000070000000000000001 /* Sources */ = {
